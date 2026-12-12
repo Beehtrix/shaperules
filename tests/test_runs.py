@@ -25,6 +25,7 @@ from .oracle import (
     empty,
     integers,
     length_three,
+    long_enough,
     numpy_only,
     run_shapes,
     seen_runs,
@@ -346,12 +347,19 @@ def test_one_run_beside_different_numbers_of_axes_is_refused() -> None:
             if axis == 5 or operands[0] == ("*B",):
                 # NumPy brings the axis into range for the first array, and refuses one with no axes, before it
                 # compares the ranks: out of range while the run is short, or no axes where it is empty (#163).
+                # The likely reading is the ranks' refusal, which a long run raises. A run of three does not
+                # reach axis 5; the oracle probes a run that does (#250).
                 assert isinstance(answer, Unknown) and isinstance(answer.likely, Refused), answer
                 assert answer.likely.refusal.kind == "join-rank"  # type: ignore[union-attr]
             else:
                 assert isinstance(answer, Refused) and answer.refusal.kind == "join-rank", answer
             answer = sr.stack(operands, axis)
             assert isinstance(answer, Refused) and answer.refusal.kind == "stack-mismatch", answer
+    # The draw of #250: likely the ranks, which a run longer than the axis raises. At three axes, axis 3 is
+    # still out of range for (*B,).
+    drawn = sr.concatenate([("*B",), ("n", "*B"), ("*B",)], 3)
+    assert isinstance(drawn, Unknown) and isinstance(drawn.likely, Refused), drawn
+    assert drawn.likely.refusal.kind == "join-rank"  # type: ignore[union-attr]
     assert sr.concatenate([("n", "k"), ("n",)], -1).refusal.kind == "join-rank"  # type: ignore[union-attr]
     assert sr.stack([("n", "k"), ("n",)], -1).refusal.kind == "stack-mismatch"  # type: ignore[union-attr]
     # Flattened first, arrays of any rank join.
@@ -639,7 +647,10 @@ def test_matmul(pair: tuple[tuple[str, ...], tuple[str, ...]], long: dict[str, t
 def test_reduce(shape: tuple[str, ...], axis: Any, keepdims: bool, long: dict[str, tuple[int, ...]]) -> None:
     for needs_elements, scalar_axis, function in [(False, True, xp.sum), (True, True, xp.max), (False, False, xp.mean)]:
         answer = sr.reduce(seen_runs(shape), axis, keepdims, needs_elements=needs_elements, scalar_axis=scalar_axis)
-        check_runs(answer, [shape], lambda real, f=function: f(empty(real[0]), axis=axis, keepdims=keepdims), long)
+        check_runs(
+            answer, [shape], lambda real, f=function: f(empty(real[0]), axis=axis, keepdims=keepdims), long,
+            likely_runs=long_enough(axis),
+        )
 
 
 _QUANTILES = {"quantile": 0.5, "percentile": 50, "nanquantile": 0.5, "nanpercentile": 50}
@@ -670,6 +681,7 @@ def test_reduce_shape_by_name(
             answer, [shape],
             lambda real, dtype=dtype: function(xp.zeros(real[0], dtype), *extra, axis=axis, keepdims=keepdims),
             long,
+            likely_runs=long_enough(axis),
         )
 
 
@@ -716,28 +728,31 @@ def test_index_by_arrays_and_masks(
 @given(run_shapes(most=3), st.one_of(st.none(), st.lists(st.integers(-4, 4), max_size=4)), length_three())
 def test_transpose(shape: tuple[str, ...], order: list[int] | None, long: dict[str, tuple[int, ...]]) -> None:
     answer = sr.transpose(seen_runs(shape), order)
-    check_runs(answer, [shape], lambda real: xp.transpose(empty(real[0]), order), long)
+    check_runs(answer, [shape], lambda real: xp.transpose(empty(real[0]), order), long, likely_runs=long_enough(order))
 
 
 @RUNS
 @given(run_shapes(most=3), axes, axes, length_three())
 def test_swapaxes(shape: tuple[str, ...], a: int, b: int, long: dict[str, tuple[int, ...]]) -> None:
     answer = sr.swapaxes(seen_runs(shape), a, b)
-    check_runs(answer, [shape], lambda real: xp.swapaxes(empty(real[0]), a, b), long)
+    check_runs(answer, [shape], lambda real: xp.swapaxes(empty(real[0]), a, b), long, likely_runs=long_enough(a, b))
 
 
 @RUNS
 @given(run_shapes(most=3), st.one_of(axes, axis_lists), st.one_of(axes, axis_lists), length_three())
 def test_moveaxis(shape: tuple[str, ...], source: Any, target: Any, long: dict[str, tuple[int, ...]]) -> None:
     answer = sr.moveaxis(seen_runs(shape), source, target)
-    check_runs(answer, [shape], lambda real: xp.moveaxis(empty(real[0]), source, target), long)
+    check_runs(
+        answer, [shape], lambda real: xp.moveaxis(empty(real[0]), source, target), long,
+        likely_runs=long_enough(source, target),
+    )
 
 
 @RUNS
 @given(run_shapes(most=3), st.one_of(axes, axis_lists), length_three())
 def test_expand_dims(shape: tuple[str, ...], axis: Any, long: dict[str, tuple[int, ...]]) -> None:
     answer = sr.expand_dims(seen_runs(shape), axis)
-    check_runs(answer, [shape], lambda real: xp.expand_dims(empty(real[0]), axis), long)
+    check_runs(answer, [shape], lambda real: xp.expand_dims(empty(real[0]), axis), long, likely_runs=long_enough(axis))
 
 
 def joined(most: int) -> st.SearchStrategy[list[tuple[str, ...]]]:
@@ -770,7 +785,10 @@ def joined(most: int) -> st.SearchStrategy[list[tuple[str, ...]]]:
 @given(joined(3), axes, length_three())
 def test_stack(operands: list[tuple[str, ...]], axis: int, long: dict[str, tuple[int, ...]]) -> None:
     answer = sr.stack([seen_runs(s) for s in operands], axis)
-    check_runs(answer, operands, lambda real: xp.stack([empty(s) for s in real], axis=axis), long)
+    check_runs(
+        answer, operands, lambda real: xp.stack([empty(s) for s in real], axis=axis), long,
+        likely_runs=long_enough(axis),
+    )
 
 
 @st.composite
@@ -795,10 +813,16 @@ def concatenated(draw: st.DrawFn) -> tuple[list[tuple[str, ...]], int | None]:
 
 @RUNS
 @given(concatenated(), length_three())
+@example(  # axis 3 is still out of range for (*B,) at a run of three (#250)
+    ([("*B",), ("n", "*B"), ("*B",)], 3), {"B": (0, 0, 0), "C": (0, 0, 0), "H": (0, 0, 0)}
+)
 def test_concatenate(joining: tuple[list[tuple[str, ...]], int | None], long: dict[str, tuple[int, ...]]) -> None:
     operands, axis = joining
     answer = sr.concatenate([seen_runs(s) for s in operands], axis)
-    check_runs(answer, operands, lambda real: xp.concatenate([empty(s) for s in real], axis=axis), long)
+    check_runs(
+        answer, operands, lambda real: xp.concatenate([empty(s) for s in real], axis=axis), long,
+        likely_runs=long_enough(axis),
+    )
 
 
 @st.composite
@@ -891,7 +915,10 @@ def test_inner(pair: tuple[tuple[str, ...], tuple[str, ...]], long: dict[str, tu
 def test_vecdot(pair: tuple[tuple[str, ...], tuple[str, ...]], axis: int, long: dict[str, tuple[int, ...]]) -> None:
     a, b = pair
     answer = sr.vecdot(seen_runs(a), seen_runs(b), axis)
-    check_runs(answer, [a, b], lambda real: xp.vecdot(empty(real[0]), empty(real[1]), axis=axis), long)
+    check_runs(
+        answer, [a, b], lambda real: xp.vecdot(empty(real[0]), empty(real[1]), axis=axis), long,
+        likely_runs=long_enough(axis),
+    )
 
 
 @RUNS
@@ -901,4 +928,7 @@ def test_tensordot(pair: tuple[tuple[str, ...], tuple[str, ...]], axes: Any, lon
     answer = sr.tensordot(seen_runs(a), seen_runs(b), axes)
     if isinstance(answer, Unknown) and "depends on the NumPy version" in answer.reason:
         return
-    check_runs(answer, [a, b], lambda real: xp.tensordot(empty(real[0]), empty(real[1]), axes), long)
+    check_runs(
+        answer, [a, b], lambda real: xp.tensordot(empty(real[0]), empty(real[1]), axes), long,
+        likely_runs=long_enough(axes),
+    )

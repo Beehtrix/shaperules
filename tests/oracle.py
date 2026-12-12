@@ -710,6 +710,37 @@ LONG_RUNS = {"B": (10, 11, 12), "C": (13, 14, 15), "H": (16, 17, 18)}
 """The runs of the likely reading: long enough, and no size small or equal to another."""
 
 
+def long_enough(*axes: object) -> dict[str, tuple[int, ...]]:
+    """`LONG_RUNS`, grown so each axis is in range for a shape that is its run alone.
+
+    A likely reading is the refusal of a long run. A run of three leaves an
+    axis of 3 or 4 out of range for that shape, so the probe is too short
+    to meet the reading (#250). It grows until every axis is in range. The
+    added sizes are 2, 3, and so on: above 1, distinct from each other and
+    from the sizes already there, and small enough that the arrays stay
+    under the element cap.
+    """
+    need = 3
+    for value in axes:
+        for axis in _axis_integers(value):
+            need = max(need, abs(axis) + 1)
+    if need == 3:
+        return LONG_RUNS
+    extra = tuple(range(2, 2 + need - 3))
+    return {name: run + extra for name, run in LONG_RUNS.items()}
+
+
+def _axis_integers(value: object) -> list[int]:
+    """The integers in an axis argument, a tuple of them, or none."""
+    if isinstance(value, bool) or value is None:
+        return []
+    if isinstance(value, int):
+        return [value]
+    if isinstance(value, (tuple, list)):
+        return [axis for item in value for axis in _axis_integers(item)]
+    return []
+
+
 def _tuples(longest: int) -> list[tuple[int, ...]]:
     return [t for n in range(longest + 1) for t in itertools.product(SIZES, repeat=n)]
 
@@ -816,13 +847,15 @@ def check_runs(
     long: dict[str, tuple[int, ...]],
     facts: sr.Facts | None = None,
     likely: bool = True,
+    likely_runs: dict[str, tuple[int, ...]] | None = None,
 ) -> None:
     """Hold a rule's answer for shapes with runs against NumPy.
 
     `Known` and `Refused` are checked at every assignment of the names and
     the runs that the facts allow. The likely reading of an `Unknown` is
     checked where every run is long and no size is small or equal to
-    another.
+    another. `likely_runs` is that long run when three axes would still
+    leave a drawn axis out of range (`long_enough`); None uses `LONG_RUNS`.
     """
     if isinstance(answer, (Known, Refused)):
         for sizes, runs in run_assignments(inputs, long):
@@ -843,9 +876,10 @@ def check_runs(
         return
     if not likely or answer.likely is None:
         return
-    if facts is not None and not facts.holds(LARGE, LONG_RUNS):
+    runs = LONG_RUNS if likely_runs is None else likely_runs
+    if facts is not None and not facts.holds(LARGE, runs):
         return
-    actual = [at_runs(shape, LARGE, LONG_RUNS, limit=64) for shape in inputs]
+    actual = [at_runs(shape, LARGE, runs, limit=64) for shape in inputs]
     if any(shape is None for shape in actual):
         return
     if sum(int(np.prod(shape)) for shape in actual if shape is not None) > 400_000:
@@ -855,8 +889,8 @@ def check_runs(
         return
     if isinstance(real, TooLarge):
         return
-    where = f"likely reading at {LARGE} {LONG_RUNS}, shapes {actual}: numpy gave {real!r}, rule said {answer}"
+    where = f"likely reading at {LARGE} {runs}, shapes {actual}: numpy gave {real!r}, rule said {answer}"
     if isinstance(answer.likely, Refused):
         assert refused_as(real, answer.likely.refusal.raises), where
     elif not isinstance(real, BaseException):
-        assert matches_runs(answer.likely.value, LARGE, LONG_RUNS, real), where
+        assert matches_runs(answer.likely.value, LARGE, runs, real), where

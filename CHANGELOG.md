@@ -2,6 +2,12 @@
 
 All notable changes to shaperules are recorded in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Fixed
+
+- The runs oracle holds a likely reading at a run long enough for the axes of the call ([#250](https://github.com/sofeikov/shaperules/issues/250)). The reading is the refusal of a long run, and the probe was a run of three, which still leaves axis 3 out of range for `(*B,)`. `concatenate([("*B",), ("n", "*B"), ("*B",)], axis=3)` is likely `join-rank`, and at three axes every library refuses the axis instead. NumPy's `AxisError` is a `ValueError`, the class recorded for `join-rank`, so the probe passed under NumPy and failed under MLX, which raises `IndexError`. The same probe now covers `moveaxis`, `expand_dims` and the other rules whose drawn axes reach 4.
+
 ## 0.19.0 (2026-12-12)
 
 ### Added
