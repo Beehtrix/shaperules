@@ -80,3 +80,20 @@ def test_rule_shards_partition_the_grid() -> None:
         combined = [rule.name for shard in shards for rule in shard]
         assert sorted(combined) == sorted(names)
         assert len(combined) == len(names)
+
+
+def test_word_tells_can_cast_booleans_from_complex64() -> None:
+    names = {code: name for name, code in compare.generator.ALL_CODES.items()}
+    assert compare._word("T", names, "can_cast") == "True"
+    assert compare._word("F", names, "can_cast") == "False"
+    assert compare._word("F", names, "binary") == "complex64"
+    assert compare._word("F", names, "result_type") == "complex64"
+    numpy_entry = DATA["libraries"]["numpy"]
+    for name, entry in DATA["libraries"].items():
+        if name == "numpy":
+            continue
+        found = compare.compare_types(numpy_entry, entry)
+        for key, (_, tables, _) in found.groups.items():
+            if "True" in key or "False" in key:
+                assert set(tables) == {"can_cast"}, (name, key, tables)
+    assert all("→ False" not in line for line in compare._more_types(DATA))

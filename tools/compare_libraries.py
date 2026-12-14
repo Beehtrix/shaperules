@@ -946,15 +946,16 @@ def check(names: Sequence[str], jobs: int, eager: bool, ignore_versions: bool, o
 _REFUSALS = set("!OVXRNx")
 
 
-def _word(code: str, names: dict[str, str]) -> str:
+def _word(code: str, names: dict[str, str], table: str) -> str:
     if code in _REFUSALS:
         return "refused"
     if code == generator.OTHER:
         return "not covered"
-    if code == "T":
-        return "True"
-    if code == "F":
-        return "False"
+    if table == "can_cast":
+        if code == "T":
+            return "True"
+        if code == "F":
+            return "False"
     return names.get(code, code)
 
 
@@ -1082,7 +1083,7 @@ def compare_types(numpy_entry: dict[str, Any], entry: dict[str, Any]) -> TypeCom
             if code == numpy_code or (code in _REFUSALS and numpy_code in _REFUSALS):
                 continue
             found.differ[table] += 1
-            key = (_word(numpy_code, names), _word(code, names))
+            key = (_word(numpy_code, names, table), _word(code, names, table))
             group = found.groups.setdefault(key, [0, Counter(), f"{function}({operands})"])
             group[0] += 1
             group[1][table] += 1
@@ -1308,7 +1309,7 @@ def _more_types(data: dict[str, Any]) -> list[str]:
         for t in more:
             by: dict[str, list[str]] = defaultdict(list)
             for other in entry["types"]:
-                by[_word(cells[(t, other)], names)].append(other)
+                by[_word(cells[(t, other)], names, "result_type")].append(other)
             lines.append(f"- `{t}`: " + "; ".join(
                 f"with {', '.join(f'`{o}`' for o in others)} → {word}" for word, others in by.items()) + ".")
     return lines

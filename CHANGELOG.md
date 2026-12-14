@@ -2,6 +2,12 @@
 
 All notable changes to shaperules are recorded in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Internal
+
+- `_word` in `tools/compare_libraries.py` tells a `can_cast` boolean from a type code by the table it renders, rather than mapping `T` and `F` to `True` and `False` everywhere ([#246](https://github.com/sofeikov/shaperules/issues/246)): `F` is also the code of `complex64`, so every `complex64` entry in the element-type sections of [Other libraries: measured](docs/internals/other-libraries.md) printed as `False` and `complex128` to `complex64` counted under `another type` rather than `narrower`; the page is rendered again.
+
 ## 0.19.1 (2026-12-12)
 
 ### Fixed
