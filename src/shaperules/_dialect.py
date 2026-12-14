@@ -1022,7 +1022,8 @@ The plain helpers, those whose property tests pass with array-api-strict
 as the oracle, and the element types. Not the rules of functions the
 standard does not have (`ARRAY_API_STRICT_NOT_HELD`), nor the four rules no
 property test checks against any library: `broadcast_pair`, `match_pair`,
-`slice_length` and `function_shape`.
+`slice_length` and `function_shape`, nor `nonzero`, which no property test
+checks against array-api-strict.
 """
 
 ARRAY_API_STRICT_NOT_HELD: dict[str, str] = {
@@ -1031,8 +1032,6 @@ ARRAY_API_STRICT_NOT_HELD: dict[str, str] = {
         "dot", "inner", "swapaxes", "hstack", "vstack", "dstack", "column_stack", "pad", "partition", "argpartition",
         "argwhere", "flatnonzero",
     )
-} | {
-    "nonzero": "the Array API's nonzero takes no array with no axes, which NumPy's rule answers",
 }
 """Why array-api-strict does not answer for a rule it does not hold: the standard has no such function."""
 
@@ -1147,8 +1146,10 @@ def library(name: str, **settings: Any) -> Dialect:
     default, and `x64=True` for its 64-bit mode, where JAX runs with
     `jax_enable_x64`. `"torch"` takes no setting of its own, and `"mlx"`
     none either: it answers for MLX on its CPU device, where it was
-    measured. No library need be installed: the rules read what was
-    measured of it.
+    measured. `"array-api-strict"` answers for array-api-strict, the
+    Array API standard and nothing more, at the standard's version it was
+    measured on, 2025.12, and takes no setting of its own either. No
+    library need be installed: the rules read what was measured of it.
 
     Every library takes two limits, off by default: by default a result
     past the library's limits is answered, as the rules prove it.
@@ -1157,8 +1158,8 @@ def library(name: str, **settings: Any) -> Dialect:
     than 0, as NumPy counts the elements. A rule held to them that
     answers `Known` with more is refused instead: `too-many-axes` or
     `size-too-large`, each a `ValueError` (from `index` and `stack`, too
-    many axes is an `IndexError`), named under torch, JAX and MLX as
-    `Exception`, which they were not measured for. A size that is a
+    many axes is an `IndexError`), named under torch, JAX, MLX and
+    array-api-strict as `Exception`, which they were not measured for. A size that is a
     formula is held by its least value, and an `Unknown`'s likely reading
     is not held; `repairs` returns only the repairs whose result passes.
     NumPy's own limits are `max_axes=64` and, on a 64-bit platform,
@@ -1179,12 +1180,14 @@ def library(name: str, **settings: Any) -> Dialect:
         'index-negative-step'
         >>> sr.library("mlx").index((2,), sr.Mask((2,))).refusal.kind
         'index-boolean'
+        >>> sr.library("array-api-strict").index((2, 3), (0,)).refusal.kind
+        'index-every-axis'
         >>> sr.library("numpy", max_axes=64).expand_dims((1,) * 64, 0).refusal.kind
         'too-many-axes'
 
     Args:
         name: The library, as its module is imported: `"numpy"`, `"jax"`,
-            `"torch"` or `"mlx"`.
+            `"torch"`, `"mlx"`, or `"array-api-strict"` as it is installed.
         **settings: The library's settings. Every library takes
             `max_axes` and `max_size`, each a non-negative integer or None,
             the default, for no limit. JAX has `x64` too, False by
