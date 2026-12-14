@@ -888,7 +888,7 @@ Cells compared with NumPy over the inputs both have: cells, cells that differ, c
 
 #### torch
 
-By what changes: refused where NumPy answers 37,033, narrower 5,065, answers where NumPy refuses 2,438, another type 1,359, wider 250.
+By what changes: refused where NumPy answers 37,033, narrower 5,929, answers where NumPy refuses 2,438, another type 495, wider 250.
 
 | NumPy | torch | Cells | Tables | Example |
 |---|---|---|---|---|
@@ -902,9 +902,9 @@ By what changes: refused where NumPy answers 37,033, narrower 5,065, answers whe
 | uint64 | refused | 1,489 | ints 708, zero_d 357, binary 222, operators 119, products 53, result_type 18, unary 8, reductions 4 | `abs(uint64)` |
 | uint32 | refused | 1,153 | ints 534, zero_d 279, binary 178, operators 95, products 41, result_type 14, unary 8, reductions 4 | `abs(uint32)` |
 | int32 | refused | 922 | ints 320, zero_d 273, binary 147, operators 82, products 77, result_type 12, unary 11 | `frexp(bool (output 1))` |
-| complex128 | False | 864 | ints 260, zero_d 244, binary 177, operators 108, result_type 71, products 4 | `add(bool, py:complex)` |
+| complex128 | complex64 | 864 | ints 260, zero_d 244, binary 177, operators 108, result_type 71, products 4 | `add(bool, py:complex)` |
 | uint16 | refused | 847 | ints 390, zero_d 201, binary 134, operators 71, products 29, result_type 10, unary 8, reductions 4 | `abs(uint16)` |
-| False | refused | 761 | ints 312, zero_d 213, binary 124, products 72, operators 29, reductions 5, result_type 4, unary 2 | `rint(complex64)` |
+| complex64 | refused | 761 | ints 312, zero_d 213, binary 124, products 72, operators 29, reductions 5, result_type 4, unary 2 | `rint(complex64)` |
 | float64 | float16 | 638 | zero_d 364, binary 176, operators 56, result_type 34, products 8 | `add(int32, float16)` |
 | refused | uint8 | 573 | ints 573 | `add(uint8, int -9223372036854775808)` |
 | refused | int8 | 554 | ints 544, zero_d 10 | `add(int8, int -9223372036854775808)` |
@@ -922,17 +922,17 @@ By what changes: refused where NumPy answers 37,033, narrower 5,065, answers whe
 
 #### JAX, 32-bit
 
-By what changes: narrower 23,143, refused where NumPy answers 10,958, another type 6,952, answers where NumPy refuses 4,216, wider 1,249.
+By what changes: narrower 29,204, refused where NumPy answers 10,958, answers where NumPy refuses 4,216, wider 1,249, another type 891.
 
 | NumPy | JAX, 32-bit | Cells | Tables | Example |
 |---|---|---|---|---|
 | float64 | float32 | 13,948 | ints 6,188, zero_d 2,944, binary 2,365, result_type3 1,130, operators 505, products 302, unary 287, result_type 171, reductions 49, methods 7 | `abs(float64)` |
-| complex128 | False | 6,061 | result_type3 1,736, zero_d 1,410, ints 1,048, binary 841, products 386, operators 354, result_type 205, unary 68, reductions 8, methods 5 | `acos(complex128)` |
+| complex128 | complex64 | 6,061 | result_type3 1,736, zero_d 1,410, ints 1,048, binary 841, products 386, operators 354, result_type 205, unary 68, reductions 8, methods 5 | `acos(complex128)` |
 | int64 | int32 | 5,899 | ints 3,154, zero_d 1,147, binary 624, result_type3 332, operators 300, products 154, result_type 93, reductions 57, unary 28, methods 10 | `abs(int64)` |
 | float64 | refused | 3,444 | ints 3,444 | `acos(int -9223372036854775808)` |
 | bool | refused | 3,244 | ints 3,244 | `equal(bool, int -9223372036854775808)` |
 | uint64 | uint32 | 1,743 | ints 636, zero_d 485, binary 264, operators 134, result_type3 91, products 54, result_type 40, reductions 15, unary 14, methods 10 | `abs(uint64)` |
-| refused | False | 1,264 | ints 492, zero_d 384, binary 372, unary 12, methods 4 | `deg2rad(complex64)` |
+| refused | complex64 | 1,264 | ints 492, zero_d 384, binary 372, unary 12, methods 4 | `deg2rad(complex64)` |
 | float16 | float32 | 1,213 | ints 840, binary 138, zero_d 124, unary 111 | `acos(bool)` |
 | float64 | float16 | 1,075 | zero_d 424, result_type3 228, binary 223, operators 64, products 64, ints 40, result_type 32 | `add(int32, float16)` |
 | float16 | refused | 1,050 | ints 1,050 | `add(float16, int -2**1024 - 2**970 (about))` |
@@ -948,7 +948,7 @@ By what changes: narrower 23,143, refused where NumPy answers 10,958, another ty
 | uint64 | refused | 306 | ints 306 | `abs(int 9223372036854775808)` |
 | refused | int16 | 302 | ints 302 | `add(int16, int -2147483648)` |
 | refused | int32 | 284 | zero_d 120, binary 72, ints 52, operators 40 | `bitwise_and(int8, uint64)` |
-| False | refused | 241 | ints 240, reductions 1 | `median(complex64)` |
+| complex64 | refused | 241 | ints 240, reductions 1 | `median(complex64)` |
 | not covered | refused | 102 | ints 102 | `abs(int -2**1024 - 2**970 (about))` |
 | uint32 | refused | 92 | ints 92 | `add(uint32, int 2147483648)` |
 
@@ -956,7 +956,7 @@ By what changes: narrower 23,143, refused where NumPy answers 10,958, another ty
 
 #### JAX, 64-bit
 
-By what changes: answers where NumPy refuses 5,856, narrower 5,423, refused where NumPy answers 4,728, wider 1,491, another type 1,120.
+By what changes: narrower 6,368, answers where NumPy refuses 5,856, refused where NumPy answers 4,728, wider 1,491, another type 175.
 
 | NumPy | JAX, 64-bit | Cells | Tables | Example |
 |---|---|---|---|---|
@@ -965,7 +965,7 @@ By what changes: answers where NumPy refuses 5,856, narrower 5,423, refused wher
 | bool | refused | 1,378 | ints 1,378 | `equal(int8, int -2**1024 - 2**970 (about))` |
 | float16 | float32 | 1,261 | ints 898, binary 131, zero_d 124, unary 108 | `acos(bool)` |
 | float64 | float16 | 1,087 | zero_d 424, result_type3 228, binary 223, operators 64, products 64, ints 52, result_type 32 | `add(int32, float16)` |
-| complex128 | False | 945 | result_type3 348, zero_d 268, binary 121, products 76, ints 52, operators 48, result_type 32 | `add(int32, complex64)` |
+| complex128 | complex64 | 945 | result_type3 348, zero_d 268, binary 121, products 76, ints 52, operators 48, result_type 32 | `add(int32, complex64)` |
 | refused | uint8 | 904 | ints 904 | `add(uint8, int -9223372036854775808)` |
 | refused | complex128 | 900 | ints 424, binary 240, zero_d 226, unary 8, methods 2 | `deg2rad(complex128)` |
 | refused | int8 | 862 | ints 862 | `add(int8, int -9223372036854775808)` |
@@ -973,7 +973,7 @@ By what changes: answers where NumPy refuses 5,856, narrower 5,423, refused wher
 | refused | int16 | 578 | ints 578 | `add(int16, int -9223372036854775808)` |
 | float16 | refused | 522 | ints 522 | `add(float16, int -2**1024 - 2**970 (about))` |
 | refused | uint32 | 520 | ints 520 | `add(uint32, int -9223372036854775808)` |
-| refused | False | 508 | ints 212, zero_d 158, binary 132, unary 4, methods 2 | `deg2rad(complex64)` |
+| refused | complex64 | 508 | ints 212, zero_d 158, binary 132, unary 4, methods 2 | `deg2rad(complex64)` |
 | float32 | refused | 480 | ints 480 | `add(float32, int -2**1024 - 2**970 (about))` |
 | float32 | float16 | 454 | zero_d 204, binary 100, result_type3 78, operators 32, products 24, result_type 16 | `add(int16, float16)` |
 | refused | uint64 | 420 | ints 420 | `add(uint64, int -9223372036854775808)` |
@@ -981,7 +981,7 @@ By what changes: answers where NumPy refuses 5,856, narrower 5,423, refused wher
 | complex128 | refused | 301 | ints 276, products 12, zero_d 12, reductions 1 | `median(complex128)` |
 | float16 | float64 | 192 | ints 182, binary 7, unary 3 | `rint(bool)` |
 | uint64 | refused | 122 | ints 122 | `abs(int 9223372036854775808)` |
-| False | refused | 121 | ints 120, reductions 1 | `median(complex64)` |
+| complex64 | refused | 121 | ints 120, reductions 1 | `median(complex64)` |
 | not covered | refused | 102 | ints 102 | `abs(int -2**1024 - 2**970 (about))` |
 | refused | float64 | 57 | ints 52, binary 5 | `ldexp(int64, uint64)` |
 | refused | float32 | 54 | ints 46, binary 8 | `ldexp(bool, uint64)` |
@@ -1000,7 +1000,7 @@ By what changes: refused where NumPy answers 35,017, answers where NumPy refuses
 | int64 | refused | 2,640 | ints 2,158, zero_d 197, binary 85, result_type3 73, operators 46, products 42, unary 16, result_type 13, reductions 10 | `abs(py:int)` |
 | float32 | refused | 2,041 | ints 804, zero_d 607, binary 300, result_type3 150, operators 80, unary 50, result_type 40, products 8, reductions 2 | `acos(int16)` |
 | float16 | refused | 1,046 | ints 768, zero_d 124, binary 78, unary 76 | `acos(bool)` |
-| False | refused | 840 | result_type3 240, zero_d 240, ints 142, binary 108, operators 60, result_type 40, products 8, reductions 2 | `add(bool, complex64)` |
+| complex64 | refused | 840 | result_type3 240, zero_d 240, ints 142, binary 108, operators 60, result_type 40, products 8, reductions 2 | `add(bool, complex64)` |
 | int32 | refused | 274 | zero_d 123, result_type3 48, binary 34, ints 28, operators 24, products 8, result_type 8, unary 1 | `reciprocal(int32)` |
 | uint64 | refused | 240 | zero_d 105, binary 34, ints 30, result_type3 30, operators 24, products 8, result_type 8, unary 1 | `reciprocal(uint64)` |
 | int16 | refused | 230 | zero_d 105, binary 34, result_type3 30, operators 24, ints 20, products 8, result_type 8, unary 1 | `reciprocal(int16)` |
@@ -1014,7 +1014,7 @@ By what changes: refused where NumPy answers 35,017, answers where NumPy refuses
 | refused | float32 | 54 | ints 36, zero_d 18 | `add(float32, int 2**1024 - 2**970 (about))` |
 | refused | int64 | 38 | zero_d 38 | `vecdot(int8, 0d:int64)` |
 | True | False | 36 | can_cast 36 | `can_cast(bool, int8)` |
-| refused | False | 36 | zero_d 22, ints 14 | `add(complex64, int 2**1024 - 2**970 (about))` |
+| refused | complex64 | 36 | zero_d 22, ints 14 | `add(complex64, int 2**1024 - 2**970 (about))` |
 | refused | bool | 32 | ints 32 | `equal(float32, int 2**1024 - 2**970 (about))` |
 | refused | int32 | 26 | zero_d 26 | `vecdot(int8, 0d:int32)` |
 | refused | int16 | 14 | zero_d 14 | `vecdot(int8, 0d:int16)` |
@@ -1024,7 +1024,7 @@ By what changes: refused where NumPy answers 35,017, answers where NumPy refuses
 
 #### MLX
 
-By what changes: narrower 9,815, refused where NumPy answers 8,154, another type 1,903, answers where NumPy refuses 1,035, wider 298.
+By what changes: narrower 11,569, refused where NumPy answers 8,154, answers where NumPy refuses 1,035, wider 298, another type 149.
 
 | NumPy | MLX | Cells | Tables | Example |
 |---|---|---|---|---|
@@ -1032,13 +1032,13 @@ By what changes: narrower 9,815, refused where NumPy answers 8,154, another type
 | bool | refused | 2,283 | ints 2,276, products 3, zero_d 3, operators 1 | `inner(bool, bool)` |
 | float64 | refused | 2,201 | ints 1,350, result_type3 601, products 105, zero_d 96, result_type 47, unary 2 | `positive(py:float)` |
 | int64 | int32 | 2,090 | ints 1,956, binary 57, reductions 24, zero_d 24, operators 17, unary 12 | `abs(py:int)` |
-| complex128 | False | 1,754 | ints 468, zero_d 390, binary 315, result_type3 300, operators 160, products 50, result_type 40, unary 31 | `acos(py:complex)` |
+| complex128 | complex64 | 1,754 | ints 468, zero_d 390, binary 315, result_type3 300, operators 160, products 50, result_type 40, unary 31 | `acos(py:complex)` |
 | complex128 | refused | 969 | result_type3 619, ints 108, products 105, zero_d 90, result_type 45, unary 2 | `expm1(py:complex)` |
 | float64 | float16 | 756 | zero_d 312, result_type3 172, binary 136, operators 64, products 40, result_type 32 | `add(int32, float16)` |
-| refused | False | 601 | zero_d 210, ints 208, binary 120, operators 55, unary 8 | `deg2rad(complex64)` |
+| refused | complex64 | 601 | zero_d 210, ints 208, binary 120, operators 55, unary 8 | `deg2rad(complex64)` |
 | float16 | refused | 560 | ints 498, result_type3 54, result_type 8 | `add(float16, int -2**1024 - 2**970 (about))` |
 | float32 | refused | 560 | ints 438, result_type3 114, result_type 8 | `add(float32, int -2**1024 - 2**970 (about))` |
-| False | refused | 393 | result_type3 264, ints 108, result_type 20, unary 1 | `expm1(complex64)` |
+| complex64 | refused | 393 | result_type3 264, ints 108, result_type 20, unary 1 | `expm1(complex64)` |
 | int64 | refused | 392 | products 114, zero_d 111, result_type3 73, ints 52, operators 31, result_type 9, unary 2 | `positive(py:int)` |
 | float32 | float16 | 346 | zero_d 156, binary 68, result_type3 54, operators 32, products 20, result_type 16 | `add(int16, float16)` |
 | refused | uint64 | 342 | ints 342 | `add(uint64, int -9223372036854775808)` |
@@ -1073,8 +1073,8 @@ A 0-d operand: the cells of the `zero_d` table that are not the cell of the same
 
 torch, `result_type` of an array of the type with an array of another:
 
-- `bfloat16`: with `bool`, `int8`, `int16`, `int32`, `int64`, `uint8`, `uint16`, `uint32`, `uint64`, `bfloat16` → bfloat16; with `float16`, `float32` → float32; with `float64` → float64; with `complex64`, `complex32` → False; with `complex128` → complex128; with `float8_e4m3fn`, `float8_e5m2`, `float8_e4m3fnuz`, `float8_e5m2fnuz`, `float8_e8m0fnu` → refused.
-- `complex32`: with `bool`, `int8`, `int16`, `int32`, `int64`, `uint8`, `float16`, `complex32` → complex32; with `uint16`, `uint32`, `uint64`, `float8_e4m3fn`, `float8_e5m2`, `float8_e4m3fnuz`, `float8_e5m2fnuz`, `float8_e8m0fnu` → refused; with `float32`, `complex64`, `bfloat16` → False; with `float64`, `complex128` → complex128.
+- `bfloat16`: with `bool`, `int8`, `int16`, `int32`, `int64`, `uint8`, `uint16`, `uint32`, `uint64`, `bfloat16` → bfloat16; with `float16`, `float32` → float32; with `float64` → float64; with `complex64`, `complex32` → complex64; with `complex128` → complex128; with `float8_e4m3fn`, `float8_e5m2`, `float8_e4m3fnuz`, `float8_e5m2fnuz`, `float8_e8m0fnu` → refused.
+- `complex32`: with `bool`, `int8`, `int16`, `int32`, `int64`, `uint8`, `float16`, `complex32` → complex32; with `uint16`, `uint32`, `uint64`, `float8_e4m3fn`, `float8_e5m2`, `float8_e4m3fnuz`, `float8_e5m2fnuz`, `float8_e8m0fnu` → refused; with `float32`, `complex64`, `bfloat16` → complex64; with `float64`, `complex128` → complex128.
 - `float8_e4m3fn`: with `bool`, `int8`, `int16`, `int32`, `int64`, `uint8`, `uint16`, `uint32`, `uint64`, `float16`, `float32`, `float64`, `complex64`, `complex128`, `bfloat16`, `complex32`, `float8_e5m2`, `float8_e4m3fnuz`, `float8_e5m2fnuz`, `float8_e8m0fnu` → refused; with `float8_e4m3fn` → float8_e4m3fn.
 - `float8_e5m2`: with `bool`, `int8`, `int16`, `int32`, `int64`, `uint8`, `uint16`, `uint32`, `uint64`, `float16`, `float32`, `float64`, `complex64`, `complex128`, `bfloat16`, `complex32`, `float8_e4m3fn`, `float8_e4m3fnuz`, `float8_e5m2fnuz`, `float8_e8m0fnu` → refused; with `float8_e5m2` → float8_e5m2.
 - `float8_e4m3fnuz`: with `bool`, `int8`, `int16`, `int32`, `int64`, `uint8`, `uint16`, `uint32`, `uint64`, `float16`, `float32`, `float64`, `complex64`, `complex128`, `bfloat16`, `complex32`, `float8_e4m3fn`, `float8_e5m2`, `float8_e5m2fnuz`, `float8_e8m0fnu` → refused; with `float8_e4m3fnuz` → float8_e4m3fnuz.
@@ -1083,7 +1083,7 @@ torch, `result_type` of an array of the type with an array of another:
 
 JAX, 32-bit, `result_type` of an array of the type with an array of another:
 
-- `bfloat16`: with `bool`, `int8`, `int16`, `int32`, `int64`, `uint8`, `uint16`, `uint32`, `uint64`, `bfloat16` → bfloat16; with `float16`, `float32`, `float64` → float32; with `complex64`, `complex128` → False; with `float8_e4m3fn`, `float8_e5m2`, `float8_e4m3fnuz`, `float8_e5m2fnuz`, `float8_e4m3b11fnuz`, `float8_e3m4`, `float8_e4m3`, `float8_e8m0fnu` → refused.
+- `bfloat16`: with `bool`, `int8`, `int16`, `int32`, `int64`, `uint8`, `uint16`, `uint32`, `uint64`, `bfloat16` → bfloat16; with `float16`, `float32`, `float64` → float32; with `complex64`, `complex128` → complex64; with `float8_e4m3fn`, `float8_e5m2`, `float8_e4m3fnuz`, `float8_e5m2fnuz`, `float8_e4m3b11fnuz`, `float8_e3m4`, `float8_e4m3`, `float8_e8m0fnu` → refused.
 - `float8_e4m3fn`: with `bool`, `int8`, `int16`, `int32`, `int64`, `uint8`, `uint16`, `uint32`, `uint64`, `float8_e4m3fn` → float8_e4m3fn; with `float16`, `float32`, `float64`, `complex64`, `complex128`, `bfloat16`, `float8_e5m2`, `float8_e4m3fnuz`, `float8_e5m2fnuz`, `float8_e4m3b11fnuz`, `float8_e3m4`, `float8_e4m3`, `float8_e8m0fnu` → refused.
 - `float8_e5m2`: with `bool`, `int8`, `int16`, `int32`, `int64`, `uint8`, `uint16`, `uint32`, `uint64`, `float8_e5m2` → float8_e5m2; with `float16`, `float32`, `float64`, `complex64`, `complex128`, `bfloat16`, `float8_e4m3fn`, `float8_e4m3fnuz`, `float8_e5m2fnuz`, `float8_e4m3b11fnuz`, `float8_e3m4`, `float8_e4m3`, `float8_e8m0fnu` → refused.
 - `float8_e4m3fnuz`: with `bool`, `int8`, `int16`, `int32`, `int64`, `uint8`, `uint16`, `uint32`, `uint64`, `float8_e4m3fnuz` → float8_e4m3fnuz; with `float16`, `float32`, `float64`, `complex64`, `complex128`, `bfloat16`, `float8_e4m3fn`, `float8_e5m2`, `float8_e5m2fnuz`, `float8_e4m3b11fnuz`, `float8_e3m4`, `float8_e4m3`, `float8_e8m0fnu` → refused.
@@ -1095,7 +1095,7 @@ JAX, 32-bit, `result_type` of an array of the type with an array of another:
 
 JAX, 64-bit, `result_type` of an array of the type with an array of another:
 
-- `bfloat16`: with `bool`, `int8`, `int16`, `int32`, `int64`, `uint8`, `uint16`, `uint32`, `uint64`, `bfloat16` → bfloat16; with `float16`, `float32` → float32; with `float64` → float64; with `complex64` → False; with `complex128` → complex128; with `float8_e4m3fn`, `float8_e5m2`, `float8_e4m3fnuz`, `float8_e5m2fnuz`, `float8_e4m3b11fnuz`, `float8_e3m4`, `float8_e4m3`, `float8_e8m0fnu` → refused.
+- `bfloat16`: with `bool`, `int8`, `int16`, `int32`, `int64`, `uint8`, `uint16`, `uint32`, `uint64`, `bfloat16` → bfloat16; with `float16`, `float32` → float32; with `float64` → float64; with `complex64` → complex64; with `complex128` → complex128; with `float8_e4m3fn`, `float8_e5m2`, `float8_e4m3fnuz`, `float8_e5m2fnuz`, `float8_e4m3b11fnuz`, `float8_e3m4`, `float8_e4m3`, `float8_e8m0fnu` → refused.
 - `float8_e4m3fn`: with `bool`, `int8`, `int16`, `int32`, `int64`, `uint8`, `uint16`, `uint32`, `uint64`, `float8_e4m3fn` → float8_e4m3fn; with `float16`, `float32`, `float64`, `complex64`, `complex128`, `bfloat16`, `float8_e5m2`, `float8_e4m3fnuz`, `float8_e5m2fnuz`, `float8_e4m3b11fnuz`, `float8_e3m4`, `float8_e4m3`, `float8_e8m0fnu` → refused.
 - `float8_e5m2`: with `bool`, `int8`, `int16`, `int32`, `int64`, `uint8`, `uint16`, `uint32`, `uint64`, `float8_e5m2` → float8_e5m2; with `float16`, `float32`, `float64`, `complex64`, `complex128`, `bfloat16`, `float8_e4m3fn`, `float8_e4m3fnuz`, `float8_e5m2fnuz`, `float8_e4m3b11fnuz`, `float8_e3m4`, `float8_e4m3`, `float8_e8m0fnu` → refused.
 - `float8_e4m3fnuz`: with `bool`, `int8`, `int16`, `int32`, `int64`, `uint8`, `uint16`, `uint32`, `uint64`, `float8_e4m3fnuz` → float8_e4m3fnuz; with `float16`, `float32`, `float64`, `complex64`, `complex128`, `bfloat16`, `float8_e4m3fn`, `float8_e5m2`, `float8_e5m2fnuz`, `float8_e4m3b11fnuz`, `float8_e3m4`, `float8_e4m3`, `float8_e8m0fnu` → refused.
@@ -1107,7 +1107,7 @@ JAX, 64-bit, `result_type` of an array of the type with an array of another:
 
 MLX, `result_type` of an array of the type with an array of another:
 
-- `bfloat16`: with `bool`, `int8`, `int16`, `int32`, `int64`, `uint8`, `uint16`, `uint32`, `uint64`, `bfloat16` → bfloat16; with `float16`, `float32` → float32; with `float64` → float64; with `complex64` → False.
+- `bfloat16`: with `bool`, `int8`, `int16`, `int32`, `int64`, `uint8`, `uint16`, `uint32`, `uint64`, `bfloat16` → bfloat16; with `float16`, `float32` → float32; with `float64` → float64; with `complex64` → complex64.
 
 ### Every public name
 
