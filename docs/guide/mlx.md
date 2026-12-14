@@ -268,5 +268,6 @@ What is not modelled for NumPy is not modelled for MLX either ([Limitations](../
 
 - [JAX](jax.md): the same rules answering for JAX, in its two modes.
 - [torch](torch.md): the same rules answering for torch.
+- [array-api-strict](array-api-strict.md): the same rules answering for the Array API standard and nothing more.
 - [Element types](dtypes.md): the functions the tables answer through.
 - [Other libraries: measured](../internals/other-libraries.md#mlx): every decision in which MLX differs, with the calls that show it.

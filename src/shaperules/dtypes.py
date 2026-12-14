@@ -1020,6 +1020,8 @@ def _by_value(
     found: list[str] = []
     doubts: list[tuple[str, str, str]] = []
     given: list[tuple[Any, str]] = []
+    # Each Python number, its input and its cell, None for a type: what `_measured_exactly` reads.
+    numbers: list[tuple[Any, str, str | None]] = []
     taken: dict[str, int] = {}
     for operand in operands:
         key = _input_key(operand, library.dtypes)
@@ -1055,8 +1057,10 @@ def _by_value(
                 beside = _value_answer(name, near, table, answer, operands, [*given, (operand, near)], library)
                 return Unknown(reason, beside if isinstance(beside, (Known, Refused)) else beside.likely)
             given.append((operand, cell))
+            numbers.append((operand, key, cell))
         elif constant:
             cell = profile[:nout]
+            numbers.append((operand, key, None))
         else:
             small = _CELL_AT[key](values.probes, profile, nout, _SMALL[key])
             assert small is not None
@@ -1070,6 +1074,8 @@ def _by_value(
     cell = _combine_values(
         found, [_chunks(profile, nout) for profile, _, _ in doubts], table, converted_first=converted_first
     )
+    if cell is None and not doubts:
+        cell = _measured_exactly(numbers)
     if cell is not None:
         return _value_answer(name, cell, table, answer, operands, given, library)
     if not doubts:
@@ -1209,6 +1215,39 @@ def _combine_values(
     if doubts or not found:
         return None
     return found[0] if len(set(found)) == 1 else None
+
+
+_BESIDE: dict[str, dict[str, Any]] = {
+    "py:int": {"py:int": 2, "py:float": 1.0, "py:complex": 1j},
+    "py:float": {"py:int": 1, "py:float": 1.0, "py:complex": 1j},
+    "py:complex": {"py:int": 1, "py:float": 1.0, "py:complex": 1j},
+}
+"""The Python number each other one stood for when a number was asked by value, by the inputs of the two.
+
+As `tools/generate_tables.py` asked them: beside a Python int probed,
+another Python int is 2.
+"""
+
+
+def _measured_exactly(numbers: list[tuple[Any, str, str | None]]) -> str | None:
+    """The cell of a call of several Python numbers that the tables hold as it is, or None.
+
+    Each number's profile was asked with the others at the numbers of
+    `_BESIDE`. Where every other number is that one, the number's own cell
+    is the call's: `bitwise_left_shift(2, -1)` is the cell of -1 beside 2,
+    which array-api-strict refuses for the sign of the count before it
+    refuses two Python numbers. None where a number is given by its type.
+    """
+    if len(numbers) < 2 or any(cell is None for _, _, cell in numbers):
+        return None
+    for at, (_, key, cell) in enumerate(numbers):
+        beside = _BESIDE[key]
+        if all(
+            type(other) is type(beside[other_key]) and other == beside[other_key]
+            for place, (other, other_key, _) in enumerate(numbers) if place != at
+        ):
+            return cell
+    return None
 
 
 def _chunks(profile: str, nout: int) -> set[str]:

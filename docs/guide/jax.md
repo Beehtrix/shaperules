@@ -252,5 +252,6 @@ What is not modelled for NumPy is not modelled for JAX either ([Limitations](../
 
 - [torch](torch.md): the same rules answering for torch.
 - [MLX](mlx.md): the same rules answering for MLX, on its CPU device.
+- [array-api-strict](array-api-strict.md): the same rules answering for the Array API standard and nothing more.
 - [Element types](dtypes.md): the functions the tables answer through.
 - [Other libraries: measured](../internals/other-libraries.md): every decision in which JAX differs, with the calls that show it.

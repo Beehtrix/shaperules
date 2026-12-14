@@ -148,7 +148,18 @@ The last two rows are MLX's: it takes no boolean index, and its `matmul` takes f
 
 ```
 
-[JAX](guide/jax.md), [torch](guide/torch.md) and [MLX](guide/mlx.md) list what each answers for and where it differs from NumPy.
+`sr.library("array-api-strict")` answers for the Array API standard and nothing more, as array-api-strict implements it: what a call does on every library that follows the standard. It refuses a key that leaves axes out without a `...`, and promotes no integer with a float:
+
+```python
+>>> strict = sr.library("array-api-strict")
+>>> strict.index((2, 3), (0,)).refusal.kind, strict.index((2, 3), (0, ...))
+('index-every-axis', Known(value=(3,)))
+>>> strict.result_type("int64", "float32").refusal.kind
+'no-promotion'
+
+```
+
+[JAX](guide/jax.md), [torch](guide/torch.md), [MLX](guide/mlx.md) and [array-api-strict](guide/array-api-strict.md) list what each answers for and where it differs from NumPy.
 
 ## What is in it
 
@@ -194,13 +205,13 @@ The last two rows are MLX's: it takes no boolean index, and its `matmul` takes f
 
     [:octicons-arrow-right-24: Runs of axes](guide/runs.md)
 
-- :material-swap-horizontal: **JAX, torch and MLX**
+- :material-swap-horizontal: **JAX, torch, MLX and the Array API**
 
     ---
 
     The same rules answering for another library: its shapes, its element types and its exceptions.
 
-    [:octicons-arrow-right-24: JAX](guide/jax.md) · [torch](guide/torch.md) · [MLX](guide/mlx.md)
+    [:octicons-arrow-right-24: JAX](guide/jax.md) · [torch](guide/torch.md) · [MLX](guide/mlx.md) · [array-api-strict](guide/array-api-strict.md)
 
 - :material-magnify-scan: **Found rules**
 
@@ -226,11 +237,11 @@ The rules themselves cover broadcasting, the matrix product and the other produc
 
 <div class="sr-stats"><div><b>{sr:rules}</b><span>rules, each standing for NumPy calls and held against them</span></div><div><b>{sr:jax} · {sr:torch} · {sr:mlx}</b><span>of them also answer for JAX, for torch and for MLX, held against each in CI</span></div><div><b>3</b><span>rules decided: agreeing on a finite set of sizes proves agreeing on all</span></div><div><b>{sr:examples}</b><span>examples on this site, every one run by the test suite</span></div><div><b>0.8 µs</b><span>for a broadcast of integer sizes, what <code>np.broadcast_shapes</code> takes</span></div></div>
 
-No library is needed to use shaperules. Each is the reference in the tests. Every shape rule is run against real NumPy calls for every assignment of small sizes to the names: a `Known` must be NumPy's shape every time, and a `Refused` an exception of the named class every time. Every element-type answer is compared with NumPy for every combination covered. JAX, torch and MLX take NumPy's place as the reference for their own rules.
+No library is needed to use shaperules. Each is the reference in the tests. Every shape rule is run against real NumPy calls for every assignment of small sizes to the names: a `Known` must be NumPy's shape every time, and a `Refused` an exception of the named class every time. Every element-type answer is compared with NumPy for every combination covered. JAX, torch, MLX and array-api-strict take NumPy's place as the reference for their own rules.
 
 ```python
->>> len(sr.library("numpy").held), len(jax.held), len(torch.held), len(mlx.held)
-(59, 53, 51, 45)
+>>> len(sr.library("numpy").held), len(jax.held), len(torch.held), len(mlx.held), len(strict.held)
+(59, 53, 51, 45, 42)
 
 ```
 
@@ -256,7 +267,7 @@ No library is needed to use shaperules. Each is the reference in the tests. Ever
 
     ---
 
-    The same question asked of NumPy, JAX, torch and MLX shows where a port changes an element type, a shape or an exception, before any of the four runs.
+    The same question asked of NumPy, JAX, torch and MLX shows where a port changes an element type, a shape or an exception, before any of the four runs, and asked of array-api-strict, whether the call works on every library that follows the Array API standard.
 
 </div>
 

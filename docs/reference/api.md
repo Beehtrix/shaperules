@@ -130,11 +130,11 @@ Described in [Element types](../guide/dtypes.md).
 
 A rule the library does not hold answers `Unknown`, with a reason that names the library, so a client such as numty never meets an `AttributeError`. The size helpers, `shaperules.layout` and the registry of ufuncs outside NumPy (`ufunc_table`, `register_ufunc`, `unregister_ufunc`), which is one for the process, are read from the module.
 
-`library` answers for `"numpy"`, which takes no setting, `"jax"`, JAX's 32-bit mode, its default, or with `x64=True` its 64-bit mode, `"torch"`, which takes no setting of its own, and `"mlx"`, MLX on its CPU device, which takes none either; any other name raises `ValueError`, and a setting the library does not take `TypeError`.
+`library` answers for `"numpy"`, which takes no setting, `"jax"`, JAX's 32-bit mode, its default, or with `x64=True` its 64-bit mode, `"torch"`, which takes no setting of its own, `"mlx"`, MLX on its CPU device, which takes none either, and `"array-api-strict"`, the Array API standard and nothing more at its version 2025.12, which takes none either; any other name raises `ValueError`, and a setting the library does not take `TypeError`.
 
 Every library also takes two limits, off by default: `max_axes`, the most axes a result may have, and `max_size`, the largest size of an axis and product of the sizes other than 0, as NumPy counts the elements. A rule answering `Known` with a shape or size past one is refused instead, `too-many-axes` or `size-too-large` ([Refusals](refusals.md#limits)); NumPy's own limits are `max_axes=64` and `max_size=2**63 - 1` on a 64-bit platform. A limit that is not an integer or None raises `TypeError`, and a negative one `ValueError`. A `Dialect` holds them as `max_axes` and `max_size`.
 
-A `Dialect` also has `bugs`, the rules where the library has a bug, each with what finds the calls it breaks: those answer `Unknown`, naming the library and the bug. See [JAX](../guide/jax.md), [torch](../guide/torch.md) and [MLX](../guide/mlx.md).
+A `Dialect` also has `bugs`, the rules where the library has a bug, each with what finds the calls it breaks: those answer `Unknown`, naming the library and the bug. See [JAX](../guide/jax.md), [torch](../guide/torch.md), [MLX](../guide/mlx.md) and [array-api-strict](../guide/array-api-strict.md).
 
 Described in [Other libraries: design](../internals/other-libraries-design.md#4-the-public-face).
 
