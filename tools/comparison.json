@@ -664,7 +664,7 @@
     "squeeze": [
      [
       "xp.squeeze",
-      "an axis is required"
+      "axis by keyword"
      ]
     ],
     "stack": [
@@ -1474,16 +1474,34 @@
     "expand_dims|axis-repeated": [
      "ValueError"
     ],
+    "index|index-arrays-beside": [
+     "IndexError"
+    ],
+    "index|index-bool": [
+     "IndexError"
+    ],
     "index|index-broadcast": [
      "IndexError"
     ],
     "index|index-ellipsis": [
      "IndexError"
     ],
+    "index|index-every-axis": [
+     "IndexError"
+    ],
+    "index|index-mask-alone": [
+     "IndexError"
+    ],
     "index|index-mask-shape": [
      "IndexError"
     ],
     "index|index-out-of-bounds": [
+     "IndexError"
+    ],
+    "index|index-sequence": [
+     "IndexError"
+    ],
+    "index|index-slice-bounds": [
      "IndexError"
     ],
     "index|index-too-many": [
@@ -1508,6 +1526,9 @@
      "ValueError"
     ],
     "moveaxis|moveaxis-count": [
+     "ValueError"
+    ],
+    "outer|outer-vectors": [
      "ValueError"
     ],
     "reduce_shape:all|axis-out-of-range": [
@@ -1618,6 +1639,9 @@
     "squeeze|axis-repeated": [
      "ValueError"
     ],
+    "squeeze|squeeze-no-axis": [
+     "ValueError"
+    ],
     "squeeze|squeeze-size": [
      "ValueError"
     ],
@@ -1645,6 +1669,9 @@
     "transpose|transpose-count": [
      "ValueError"
     ],
+    "vecdot|vecdot-axis": [
+     "ValueError"
+    ],
     "vecdot|vecdot-batch": [
      "ValueError"
     ],
@@ -1652,8 +1679,7 @@
      "ValueError"
     ],
     "vecdot|vecdot-scalar": [
-     "IndexError",
-     "ValueError"
+     "IndexError"
     ],
     "where|broadcast": [
      "ValueError"
@@ -2484,11 +2510,11 @@
      ],
      [
       "xp.squeeze",
-      "no counterpart",
+      "refused where NumPy answers",
       85,
       "squeeze(a(), axis=None)",
       "()",
-      "no counterpart"
+      "ValueError"
      ]
     ],
     "stack": [

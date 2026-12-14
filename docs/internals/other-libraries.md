@@ -328,7 +328,7 @@ The call that stands for each NumPy call in each library. A note says how NumPy'
 | `np.searchsorted` | `torch.searchsorted` | `jnp.searchsorted` | `jnp.searchsorted` | `xp.searchsorted` | `mx.searchsorted` |
 | `np.signbit` | `torch.signbit` | `jnp.signbit` | `jnp.signbit` | `xp.signbit` | none |
 | `np.spacing` | none | `jnp.spacing` | `jnp.spacing` | none | none |
-| `np.squeeze` | `torch.squeeze` (dim=axis) | `jnp.squeeze` | `jnp.squeeze` | `xp.squeeze` (an axis is required) | `mx.squeeze` |
+| `np.squeeze` | `torch.squeeze` (dim=axis) | `jnp.squeeze` | `jnp.squeeze` | `xp.squeeze` (axis by keyword) | `mx.squeeze` |
 | `np.stack` | `torch.stack` (dim=axis) | `jnp.stack` | `jnp.stack` | `xp.stack` | `mx.stack` |
 | `np.std` | `torch.std` (dim=axis, keepdim=keepdims, correction=0) | `jnp.std` | `jnp.std` | `xp.std` | `mx.std` |
 | `np.sum` | `torch.sum` (dim=axis, keepdim=keepdims) | `jnp.sum` | `jnp.sum` | `xp.sum` | `mx.sum` |
@@ -414,7 +414,7 @@ The calls of each rule's grid, and how many differ from NumPy in each library.
 | `transpose` | 1020 | agrees | agrees | agrees | agrees | agrees |
 | `swapaxes` | 1275 | 4 differ | agrees | agrees | no counterpart | agrees |
 | `moveaxis` | 935 | 2 differ | 144 differ | 144 differ | agrees | 165 differ |
-| `squeeze` | 850 | 325 differ | 2 differ | 2 differ | 0 differ, 85 none | 2 differ |
+| `squeeze` | 850 | 325 differ | 2 differ | 2 differ | 85 differ | 2 differ |
 | `expand_dims` | 1020 | 404 differ | agrees | agrees | agrees | agrees |
 | `reshape` | 1190 | agrees | agrees | agrees | agrees | agrees |
 | `concatenate` | 10116 | 222 differ, 1686 none | agrees | agrees | agrees | 177 differ |
@@ -633,7 +633,7 @@ The calls of each rule's grid, and how many differ from NumPy in each library.
 | `outer` | `xp.linalg.outer` | refused where NumPy answers | 7209 | `outer(a(), a())` | (1, 1) | ValueError |
 | `vecdot` | `xp.vecdot` | refused where NumPy answers | 924 | `vecdot(a(0,), a(0,), axis=0)` | () | ValueError |
 | `vecdot` | `xp.vecdot` | answers where NumPy refuses | 42 | `vecdot(a(), a(1,), axis=-1)` | ValueError | () |
-| `squeeze` | `xp.squeeze` | no counterpart | 85 | `squeeze(a(), axis=None)` | () | no counterpart |
+| `squeeze` | `xp.squeeze` | refused where NumPy answers | 85 | `squeeze(a(), axis=None)` | () | ValueError |
 | `index` | `a[key]` | refused where NumPy answers | 2119 | `a()[True]` | (1,) | IndexError |
 | `like` | `xp.zeros_like` | no counterpart | 425 | `zeros_like(a(), shape=2)` | (2,) | no counterpart |
 
@@ -705,13 +705,19 @@ The exception classes raised where NumPy refuses, by rule and by the kind shaper
 | `hstack` | `join-empty` | `ValueError` | `RuntimeError` | `IndexError` | `IndexError` | no counterpart | no counterpart |
 | `hstack` | `join-mismatch` | `ValueError` | `RuntimeError` | `TypeError` | `TypeError` | no counterpart | no counterpart |
 | `hstack` | `join-rank` | `ValueError` | `RuntimeError` | `TypeError` | `TypeError` | no counterpart | no counterpart |
+| `index` | `index-arrays-beside` | none | none | none | none | `IndexError` | none |
+| `index` | `index-bool` | none | none | none | none | `IndexError` | none |
 | `index` | `index-boolean` | none | none | none | none | none | `ValueError` |
 | `index` | `index-broadcast` | `IndexError` | `IndexError` | `ValueError` | `ValueError` | `IndexError` | `ValueError` |
 | `index` | `index-ellipsis` | `IndexError` | none | `IndexError` | `IndexError` | `IndexError` | `ValueError` |
+| `index` | `index-every-axis` | none | none | none | none | `IndexError` | none |
 | `index` | `index-list` | none | none | `TypeError` | `TypeError` | none | none |
+| `index` | `index-mask-alone` | none | none | none | none | `IndexError` | none |
 | `index` | `index-mask-shape` | `IndexError` | `IndexError` | `IndexError` | `IndexError` | `IndexError` | none |
 | `index` | `index-negative-step` | none | `ValueError` | none | none | none | none |
 | `index` | `index-out-of-bounds` | `IndexError` | `IndexError` | `IndexError`, `TypeError` | `IndexError`, `TypeError` | `IndexError` | `ValueError` |
+| `index` | `index-sequence` | none | none | none | none | `IndexError` | none |
+| `index` | `index-slice-bounds` | none | none | none | none | `IndexError` | none |
 | `index` | `index-too-many` | `IndexError` | `IndexError` | `IndexError` | `IndexError` | `IndexError` | `ValueError` |
 | `index` | `unclassified` | `IndexError` | `IndexError` | `TypeError` | `TypeError` | `IndexError` | `ValueError` |
 | `inner` | `inner-core` | `ValueError` | `RuntimeError` | `TypeError` | `TypeError` | no counterpart | `ValueError` |
@@ -723,7 +729,7 @@ The exception classes raised where NumPy refuses, by rule and by the kind shaper
 | `moveaxis` | `axis-repeated` | `ValueError` | `IndexError`, `RuntimeError` | `TypeError`, `ValueError` | `TypeError`, `ValueError` | `ValueError` | none |
 | `moveaxis` | `moveaxis-count` | `ValueError` | `RuntimeError` | `ValueError` | `ValueError` | `ValueError` | none |
 | `moveaxis` | `moveaxis-one-axis` | none | none | none | none | none | `TypeError` |
-| `outer` | `outer-vectors` | none | `RuntimeError` | none | none | none | none |
+| `outer` | `outer-vectors` | none | `RuntimeError` | none | none | `ValueError` | none |
 | `pad` | `pad-empty-axis` | `ValueError` | none | `ValueError` | `ValueError` | no counterpart | `ValueError` |
 | `pad` | `pad-mode` | none | `NotImplementedError` | none | none | no counterpart | none |
 | `pad` | `pad-width` | `ValueError` | `RuntimeError` | `ValueError` | `ValueError` | no counterpart | `TypeError`, `ValueError` |
@@ -839,6 +845,7 @@ The exception classes raised where NumPy refuses, by rule and by the kind shaper
 | `searchsorted` | `searchsorted-rank` | `ValueError` | `RuntimeError` | `ValueError` | `ValueError` | `ValueError` | `ValueError` |
 | `squeeze` | `axis-out-of-range` | `AxisError` | `IndexError` | `ValueError` | `ValueError` | `AxisError` | `IndexError`, `ValueError` |
 | `squeeze` | `axis-repeated` | `ValueError` | `RuntimeError` | `ValueError` | `ValueError` | `ValueError` | `ValueError` |
+| `squeeze` | `squeeze-no-axis` | none | none | none | none | `ValueError` | none |
 | `squeeze` | `squeeze-size` | `ValueError` | none | `ValueError` | `ValueError` | `ValueError` | `ValueError` |
 | `stack` | `axis-out-of-range` | `AxisError` | `IndexError` | `ValueError` | `ValueError` | `AxisError` | `IndexError` |
 | `stack` | `join-empty` | `ValueError` | `RuntimeError` | `ValueError` | `ValueError` | `ValueError` | `ValueError` |
@@ -851,9 +858,10 @@ The exception classes raised where NumPy refuses, by rule and by the kind shaper
 | `transpose` | `axis-out-of-range` | none | none | `ValueError` | `ValueError` | none | none |
 | `transpose` | `axis-repeated` | `ValueError` | `RuntimeError` | `TypeError` | `TypeError` | `ValueError` | `ValueError` |
 | `transpose` | `transpose-count` | `ValueError` | `RuntimeError` | `TypeError`, `ValueError` | `TypeError`, `ValueError` | `ValueError` | `ValueError` |
+| `vecdot` | `vecdot-axis` | none | none | none | none | `ValueError` | none |
 | `vecdot` | `vecdot-batch` | `ValueError` | `RuntimeError` | `ValueError` | `ValueError` | `ValueError` | `ValueError` |
 | `vecdot` | `vecdot-core` | `ValueError` | `RuntimeError` | `ValueError` | `ValueError` | `ValueError` | `ValueError` |
-| `vecdot` | `vecdot-scalar` | `ValueError` | none | `IndexError` | `IndexError` | `IndexError`, `ValueError` | `ValueError` |
+| `vecdot` | `vecdot-scalar` | `ValueError` | none | `IndexError` | `IndexError` | `IndexError` | `ValueError` |
 | `vstack` | `join-empty` | `ValueError` | `RuntimeError` | `ValueError` | `ValueError` | no counterpart | no counterpart |
 | `vstack` | `join-mismatch` | `ValueError` | `RuntimeError` | `TypeError` | `TypeError` | no counterpart | no counterpart |
 | `vstack` | `join-rank` | `ValueError` | `RuntimeError` | `TypeError` | `TypeError` | no counterpart | no counterpart |

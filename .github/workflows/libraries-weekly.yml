@@ -46,14 +46,15 @@ jobs:
     # JAX's alone: torch's calls are run either way, and MLX's are lazy,
     # built and never evaluated either way, so MLX needs no eager job of its
     # own. MLX's tests take about half a minute recording, over four workers on
-    # the machine that measured MLX, beside the install of every pin.
+    # the machine that measured MLX, beside the install of every pin, and
+    # array-api-strict's, pure Python over NumPy, about as long.
     name: libraries (swapped property tests)
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
-        library: [torch, jax32, jax64, mlx]
+        library: [torch, jax32, jax64, mlx, array-api-strict]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5

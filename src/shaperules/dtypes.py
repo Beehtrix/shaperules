@@ -318,7 +318,9 @@ def result_type(*operands: DTypeLike) -> Outcome[str]:
         `Unknown` for the type `int` where some value is refused, likely
         the answer for a small one. Under a library whose `result_type`
         takes no Python number, as MLX's, `Refused` for any, as itself or
-        as its type.
+        as its type; under one that needs an array or an element type
+        beside them, as the Array API's, `Refused` for Python numbers
+        alone (`Library.numbers_alone_promoted`).
 
     Raises:
         ValueError: When no operand is given, as NumPy does.
@@ -343,6 +345,13 @@ def result_type(*operands: DTypeLike) -> Outcome[str]:
         message = (f"{library.name} promotes no Python number: its result_type takes arrays and element types only, "
                    f"not {_listing(operands, dtypes)}")
         return refused("no-promotion", message, "ValueError")
+    if not library.numbers_alone_promoted and all(
+        type(operand) in _VALUE_KEYS or (isinstance(operand, type) and operand in _VALUE_KEYS) for operand in operands
+    ):
+        # The Array API's `result_type` needs an array or an element type among its operands.
+        message = (f"{library.name} promotes no Python numbers alone: its result_type needs an array or an element "
+                   f"type beside {_listing(operands, dtypes)}")
+        return refused("numbers-alone", message, "ValueError")
     if any(isinstance(operand, ZeroD) for operand in operands):
         keys = [_input_key(operand, dtypes) if isinstance(operand, ZeroD) else "" for operand in operands]
         for operand, key in zip(operands, keys, strict=True):
@@ -1064,8 +1073,11 @@ def _by_value(
     if cell is not None:
         return _value_answer(name, cell, table, answer, operands, given, library)
     if not doubts:
+        # Two numbers that each refuse for a reason of their own: the tables do not say which the library meets first,
+        # as array-api-strict reads the sign of a shift's count before it looks for an array.
+        errors = {found_cell for found_cell in found if _is_error(found_cell)}
         return Unknown(f"what {name} does with the Python {_plural(operands, library)} "
-                       f"{_listing(operands, library.dtypes)} is not tabulated", answer)
+                       f"{_listing(operands, library.dtypes)} is not tabulated", None if len(errors) > 1 else answer)
     likely: Known[tuple[str, ...]] | Refused | None = answer
     if found:
         cell = _combine_values([*found, *(small for _, small, _ in doubts)], [], table, converted_first=converted_first)

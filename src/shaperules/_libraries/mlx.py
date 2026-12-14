@@ -94,6 +94,12 @@ INDEXING = Indexing(
     negative_doubled=True,
     booleans=Refusal("index-boolean", "MLX takes no boolean index: no mask, and no bool", "ValueError"),
     default_int_key=False,
+    bool_items=None,
+    sequence_items=None,
+    every_axis=None,
+    arrays_beside_integers=None,
+    mask_alone=None,
+    slice_bounds=None,
 )
 
 _MISSING = frozenset({
@@ -130,6 +136,7 @@ AXES = Axes(
     transpose_repeated_axis=RepeatedAxisOrder.REPEATED_FIRST,
     # `squeeze` of `(0, 0, 1, 0)` by `(2, 2, 4)` raises `IndexError` for axis 4.
     squeeze_repeated_axis=RepeatedAxisOrder.RANGE_FIRST,
+    squeeze_needs_an_axis=None,
 )
 
 JOINS = Joins(empty_1d_operand=EmptyOperand.JOINED, scalars_first=False, flat_axis=True)
@@ -144,6 +151,7 @@ PRODUCTS = Products(
     negative_count_refused=True,
     # A pair of two ints, `(1, 0)`, is a `TypeError`.
     axes_spelling=AxesSpelling.ANY_INTEGERS_TWO_SEQUENCES,
+    vecdot_pads=False,
 )
 
 FUNCTIONS = Functions(
@@ -164,6 +172,7 @@ FUNCTIONS = Functions(
     broadcast_to_keeps_size=False,
     # `mx.broadcast_shapes()` raises `ValueError`, and `mx.broadcast_shapes(3, (2, 1))` `RuntimeError`.
     broadcast_needs_shapes=True,
+    like_shape=True,
     # `mx.tile` takes one count; `mx.reshape` and `mx.broadcast_to` refuse one size with `TypeError`.
     int_as_shape=frozenset({"tile"}),
 )
@@ -202,6 +211,7 @@ MLX = Library(
     functions=FUNCTIONS,
     # `mx.result_type` takes no Python number at all: the answer is read from `mx.array` of it, and refused.
     lone_int_by_value=False,
+    numbers_alone_promoted=True,
     bool_as_array=False,
     bool_refused_with_numbers=frozenset(),
     ints_converted_first=False,

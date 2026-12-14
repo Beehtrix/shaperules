@@ -3,8 +3,9 @@
 With integer sizes a shape rule is never `Unknown`, and most calls are
 valid. The functions here build the `Known` answer directly, with no forms
 and no per-axis answers, and return None for anything else: a size that is
-not a plain `int`, a call NumPy refuses, or a negative step in an index under
-a library that refuses one, the one place where libraries differ here. The caller then takes the
+not a plain `int`, a call NumPy refuses, a negative step in an index under
+a library that refuses one, or any index under a library that refuses the
+keys the Array API leaves out, the places where libraries differ here. The caller then takes the
 general path, which gives the same answer for every input the fast path
 answers (the tests hold the two to each other) and builds the refusal with
 its message.
@@ -108,6 +109,10 @@ def matmul(a: object, b: object) -> Known[tuple[int, ...]] | None:
 def index(shape: object, key: object) -> Known[tuple[int, ...]] | None:
     """`index` of an integer shape by integers, slices of integers, `None` and `...`, or None."""
     if not ints(shape):
+        return None
+    indexing = LIBRARY.get().indexing
+    if indexing.every_axis is not None or indexing.slice_bounds is not None:
+        # The Array API refuses a key that leaves axes out or slices past an axis: the general path reads it.
         return None
     sizes: tuple[int, ...] = shape  # type: ignore[assignment]
     items = key if type(key) is tuple else (key,)

@@ -13,8 +13,8 @@ from types import ModuleType
 from .elements import PYTHON_TYPES
 from .records import ComplexValues, ElementTypes, FloatValues, IntValues
 
-MODULES = ("numpy", "torch", "jax32", "jax64", "mlx")
-"""The libraries whose types are generated: JAX once per mode."""
+MODULES = ("numpy", "torch", "jax32", "jax64", "mlx", "array-api-strict")
+"""The libraries whose types are generated: JAX once per mode. A module's name has `_` for the name's `-`."""
 
 
 def element_types(module: ModuleType) -> ElementTypes:
@@ -73,4 +73,4 @@ def load(library: str) -> ElementTypes:
     """The element types of one of `MODULES`, read once."""
     if library not in MODULES:
         raise ValueError(f"no generated element types for {library!r}; there are {', '.join(MODULES)}")
-    return element_types(importlib.import_module(f"{__package__}.{library}_types"))
+    return element_types(importlib.import_module(f"{__package__}.{library.replace('-', '_')}_types"))

@@ -25,6 +25,7 @@ import shaperules as sr
 from shaperules import IntArray, Mask, _context, _libraries, layout
 from shaperules._cases import holding
 from shaperules._libraries import NUMPY, Library, records
+from shaperules._libraries.array_api_strict import ARRAY_API_STRICT
 from shaperules._libraries.records import (
     Arguments,
     Axes,
@@ -313,6 +314,11 @@ def measured_indexing() -> dict[str, object]:
         booleans = boolean.refusal
         assert index((2,), (True,)) == index((2, 3), (0, 9, Mask((3,)))) == boolean
     record = _context.LIBRARY.get().indexing
+    standard = measured_standard_keys(booleans)
+    if any(value is not None for value in standard.values()):
+        # NumPy's probes below name fewer axes than their arrays have, which such a key is refused for: the record's
+        # other values stand.
+        return {**stated(record), **standard}
     assert least(lambda n, p: index(("*B", n), (..., p))) == needs
     assert least(lambda n, p: index((n, 2), (p, IntArray((1,))))) == needs
     assert least(lambda n, p: index((2, n), (IntArray((1,)), p))) == needs
@@ -496,7 +502,60 @@ def measured_indexing() -> dict[str, object]:
         "numpy_bool": _context.LIBRARY.get().indexing.numpy_bool,
         "written_positions": written, "default_int_key": default_int_key,
         "lone_key_taken": taken, "zero_step_unknown": zero_step_unknown,
-        "negative_doubled": negative_doubled, "booleans": booleans,
+        "negative_doubled": negative_doubled, "booleans": booleans, **standard,
+    }
+
+
+def measured_standard_keys(booleans: object) -> dict[str, object]:
+    """The keys the Array API leaves out, as the rules refuse each, or None: a probe each that NumPy answers.
+
+    Each is refused before the rest of the key is read, so a probe meets
+    the one refusal; a library that takes no boolean index (`booleans`)
+    refuses the probes of bools and masks for that.
+    """
+    index = sr.index
+
+    def refusal(answer: sr.Outcome[Any]) -> object:
+        if isinstance(answer, sr.Refused) and answer.refusal != booleans:
+            return answer.refusal
+        assert not isinstance(answer, sr.Refused) or booleans is not None, answer
+        return None
+
+    bool_items = refusal(index((2,), True))
+    if bool_items is not None:
+        assert index((2,), (None, False)) == index((2, 3), (0, ..., True)) == sr.Refused(cast(sr.Refusal, bool_items))
+        assert index((), Mask((), 1)) == sr.Known((1,))
+    sequence_items = refusal(index((3,), ([0, 1],)))
+    if sequence_items is not None:
+        assert index((3,), [0, 1]) == index((3, 2), (0, [1])) == sr.Refused(cast(sr.Refusal, sequence_items))
+    every_axis = refusal(index((2, 3), (0,)))
+    if every_axis is not None:
+        assert index((2,), None) == index((2, 3), ()) == sr.Refused(cast(sr.Refusal, every_axis))
+        assert index((2, 3), (0, ...)) == sr.Known((3,)) and index((), None) == sr.Known((1,))
+        assert isinstance(index(("*B", 3), (0,)), sr.Unknown) and index(("*B", 3), (..., 0)) == sr.Known((sr.Run("B"),))
+    arrays_beside_integers = refusal(index((2, 3), (IntArray((2,)), slice(None))))
+    if arrays_beside_integers is not None:
+        refused = sr.Refused(cast(sr.Refusal, arrays_beside_integers))
+        assert index((2, 3), (IntArray(()), slice(None))) == index((2, 3), (IntArray((2,)), ...)) == refused
+        assert index((2, 3), (IntArray((2,)), 0)) == sr.Known((2,))
+        assert index((2, 3), (IntArray((2,)), None, IntArray((2,)))) == sr.Known((2, 1))
+    mask_alone = refusal(index((2, 3), (Mask((2,), 1), slice(None))))
+    if mask_alone is not None:
+        assert index((2, 3), (Mask((2,), 1), ...)) == sr.Refused(cast(sr.Refusal, mask_alone))
+        assert index((2, 3), Mask((2, 3), 1)) == index((2, 3), (Mask((2, 3), 1),)) == sr.Known((1,))
+        # Paired with no axis, past the last one, a mask is not checked: NumPy's rules answer.
+        assert index((2, 3), (0, 0, Mask((), 1))) == sr.Known((1,))
+    slice_bounds = refusal(index((3,), (slice(0, 5),)))
+    if slice_bounds is not None:
+        refused = sr.Refused(cast(sr.Refusal, slice_bounds))
+        assert index((3,), slice(-4, None)) == index((2, 3), (..., slice(4))) == refused
+        assert index((3,), slice(-3, 3)) == sr.Known((3,)) and index((3,), slice(3, None)) == sr.Known((0,))
+        maybe = index(("n",), slice(0, 5))
+        assert isinstance(maybe, sr.Unknown) and maybe.likely == sr.Known((5,))
+        assert index(("n+5",), slice(0, 5)) == sr.Known((5,))
+    return {
+        "bool_items": bool_items, "sequence_items": sequence_items, "every_axis": every_axis,
+        "arrays_beside_integers": arrays_beside_integers, "mask_alone": mask_alone, "slice_bounds": slice_bounds,
     }
 
 
@@ -517,6 +576,11 @@ TORCH_STEP = sr.Refusal("index-negative-step", "step must be greater than zero",
 JAX_LIST = sr.Refusal("index-list", "a list is not a key", "TypeError")
 JAX_FLOATS = sr.Refusal("index-float-list", "a list of empty lists is floats", "TypeError")
 MLX_BOOLEANS = sr.Refusal("index-boolean", "MLX takes no boolean index: no mask, and no bool", "ValueError")
+STANDARD_KEYS = {
+    name: getattr(ARRAY_API_STRICT.indexing, name)
+    for name in ("bool_items", "sequence_items", "every_axis", "arrays_beside_integers", "mask_alone", "slice_bounds")
+}
+"""array-api-strict's refusals of the keys the Array API leaves out, each the value of a field of `Indexing`."""
 
 
 def indexing_variants() -> Iterator[Indexing]:
@@ -544,6 +608,7 @@ def indexing_variants() -> Iterator[Indexing]:
         "zero_step_unknown": ["index: a step of 0 gives no answer here"],
         "negative_doubled": [True],
         "booleans": [MLX_BOOLEANS],
+        **{name: [STANDARD_KEYS[name]] for name in STANDARD_KEYS},
     }
     assert set(values) == {field.name for field in dataclasses.fields(Indexing)}
     for field, options in values.items():
@@ -749,10 +814,19 @@ def measured_axes() -> Axes:
     squeeze_repeated_axis = repeated[kind(sr.squeeze((0, 0, 1, 0), (2, 2, 4)))]
     assert repeated[kind(sr.squeeze((1, 1), (-1, -1, -3)))] is squeeze_repeated_axis
     assert kind(sr.squeeze((1, 1), (0, 0))) == "axis-repeated"
+    # No axis: every axis of size 1 removed, or refused before the sizes are read, as the Array API's squeeze is.
+    whole = sr.squeeze((1, 2))
+    squeeze_needs_an_axis = whole.refusal if isinstance(whole, sr.Refused) else None
+    if squeeze_needs_an_axis is not None:
+        assert sr.squeeze(("n", "*B")) == sr.squeeze((), None) == whole
+        assert sr.squeeze((1, 2), 0) == sr.Known((2,))
+    else:
+        assert whole == sr.Known((2,))
     return Axes(
         zero_d=zero_d, squeeze_other=squeeze_other, check_order=check_order, reduce_repeated_axis=reduce_repeated_axis,
         moveaxis_alike=moveaxis_alike, moveaxis_one_axis=moveaxis_one_axis,
         transpose_repeated_axis=transpose_repeated_axis, squeeze_repeated_axis=squeeze_repeated_axis,
+        squeeze_needs_an_axis=squeeze_needs_an_axis,
     )
 
 
@@ -769,6 +843,7 @@ def axes_variants() -> Iterator[Axes]:
         "moveaxis_one_axis": [False, True],
         "transpose_repeated_axis": [RepeatedAxisOrder.REPEATED_FIRST, RepeatedAxisOrder.RANGE_FIRST],
         "squeeze_repeated_axis": [RepeatedAxisOrder.REPEATED_FIRST, RepeatedAxisOrder.RANGE_FIRST],
+        "squeeze_needs_an_axis": [None, sr.Refusal("squeeze-no-axis", "squeeze needs its axes named", "ValueError")],
     }
     assert set(values) == {field.name for field in dataclasses.fields(Axes)}
     for field, options in values.items():
@@ -1013,9 +1088,20 @@ def measured_products() -> Products:
         # The pairs are walked in order, so sizes that differ before the axis out of range are met first.
         assert kind(sr.tensordot((2, 3, 2), (2, 2, 2), axes=([0, 1, 0], [0, 1, 5]))) == "tensordot-size"
 
+    # A negative axis only, read on the operands padded to one rank, as the Array API's vecdot reads it.
+    pads = kind(sr.vecdot((3,), (3,), axis=0)) == "vecdot-axis"
+    if pads:
+        assert sr.vecdot((), (1,)) == sr.Known(()) and sr.vecdot((1,), (1, 3), axis=-2) == sr.Known((3,))
+        assert kind(sr.vecdot((), ())) == "vecdot-scalar" and kind(sr.vecdot((), (3,))) == "vecdot-core"
+        assert kind(sr.vecdot((3,), (3,), axis=-2)) == kind(sr.vecdot((), (), axis=-2)) == "axis-out-of-range"
+        assert sr.vecdot((2, 3), (3,)) == sr.Known((2,)) and kind(sr.vecdot((2, 1), (3,))) == "vecdot-core"
+        assert sr.vecdot(("*B", 3), (3,)) == sr.Known((sr.Run("B"),))
+        assert isinstance(sr.vecdot(("*B", 3), (3,), axis=-2), sr.Unknown)
     across = sr.vecdot((0,), (0, 1), axis=0)
     first = across == sr.Known((0,))
-    if first:
+    if pads:
+        pass
+    elif first:
         assert sr.vecdot((2, 3), (3,), axis=0) == sr.vecdot((2, 3), (3,), axis=-2) == sr.Known((3,))
         assert sr.vecdot((2, 1), (3,)) == sr.Known((2,))
         assert kind(sr.vecdot((0,), (0, 2), axis=0)) == "vecdot-batch"
@@ -1028,7 +1114,7 @@ def measured_products() -> Products:
         assert sr.vecdot((0,), (0, 2), axis=0) == sr.Known((2,))
         assert kind(sr.vecdot((), (), axis=0)) == "vecdot-scalar"
     # Two vectors of different sizes are refused whatever the library, a 1 among them too.
-    assert kind(sr.vecdot((1,), (3,))) == kind(sr.vecdot((2,), (3,), axis=0)) == "vecdot-core"
+    assert kind(sr.vecdot((1,), (3,))) == kind(sr.vecdot((2,), (3,), axis=-1 if pads else 0)) == "vecdot-core"
 
     matrix = sr.dot((2, 3), (3,))
     dot_vectors = isinstance(matrix, sr.Refused)
@@ -1099,6 +1185,7 @@ def measured_products() -> Products:
         outer_vectors_only=outer_vectors,
         negative_count_refused=negative,
         axes_spelling=spelling,
+        vecdot_pads=pads,
     )
 
 
@@ -1116,6 +1203,7 @@ def products_variants() -> Iterator[Products]:
         "outer_vectors_only": [False, True],
         "negative_count_refused": [False, True],
         "axes_spelling": list(AxesSpelling),
+        "vecdot_pads": [False, True],
     }
     assert set(values) == {field.name for field in dataclasses.fields(Products)}
     for field, options in values.items():
@@ -1529,6 +1617,13 @@ def measured_functions() -> Functions:
     for counts in (np.array([[1, 2, 3]]), np.array([[1], [2], [3]]), [[1, 2, 3]]):
         with pytest.raises(sr.UnsupportedArgument):
             sr.repeat((3,), counts)
+    # `shape=`: taken, or no counterpart, as the Array API's `zeros_like` has none.
+    shaped = sr.like((2,), 3)
+    like_shape = shaped == sr.Known((3,))
+    if not like_shape:
+        assert isinstance(shaped, sr.Unknown) and "shape=" in shaped.reason and shaped.likely is None
+        assert sr.like((2,), (2, -1)) == sr.like(("n",), ("n",)) == shaped
+    assert sr.like((2, 3)) == sr.Known((2, 3))
     return Functions(
         clip_needs_a_bound=needs_a_bound,
         expand_dims_one_axis=one_axis,
@@ -1546,6 +1641,7 @@ def measured_functions() -> Functions:
         diff_ends_strict=diff_ends_strict,
         broadcast_to_keeps_size=keeps_size,
         broadcast_needs_shapes=broadcast_needs_shapes,
+        like_shape=like_shape,
         int_as_shape=frozenset(int_as_shape),
     )
 
@@ -1573,6 +1669,7 @@ def functions_variants() -> Iterator[Functions]:
         "diff_ends_strict": [False, True],
         "broadcast_to_keeps_size": [False, True],
         "broadcast_needs_shapes": [False, True],
+        "like_shape": [False, True],
         "int_as_shape": [frozenset(), frozenset({"tile"}), frozenset({"tile", "reshape", "broadcast_to", "broadcast"})],
     }
     assert set(values) == {field.name for field in dataclasses.fields(Functions)}

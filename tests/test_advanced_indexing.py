@@ -27,6 +27,7 @@ from .oracle import (
     seen,
     shapes,
     takes_masks,
+    takes_numpy_keys,
     unmeasured,
     xp,
 )
@@ -269,6 +270,7 @@ def test_index_arrays_that_may_not_broadcast_name_their_axes() -> None:
 
 
 @takes_masks
+@takes_numpy_keys
 def test_index_arrays_beside_a_run() -> None:
     run, k, n = sr.Run("B"), sr.sym("k"), sr.sym("n")
     assert sr.index((7, run), (sr.IntArray((k,)),)) == Known((k, run))
@@ -294,6 +296,7 @@ def test_index_arrays_beside_a_run() -> None:
 # Slice bounds that are sizes (issue #93).
 
 
+@takes_numpy_keys
 def test_a_slice_bound_that_is_a_size() -> None:
     n, k = sr.sym("n"), sr.sym("k")
     answer = sr.index((n,), slice(None, k))

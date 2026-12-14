@@ -256,6 +256,22 @@ takes_masks = pytest.mark.skipif(_takes_no_mask(), reason="the library takes no 
 """For a test of the swapped files that checks answers written out for masks: none holds for MLX, which refuses them."""
 
 
+def _refuses_numpy_keys() -> bool:
+    """Whether the oracle's library refuses keys NumPy takes, as the Array API does (`Indexing.every_axis`)."""
+    from shaperules import _dialect
+
+    made = _dialect.MEASURED.get(LIBRARY)
+    return made is not None and made[0].indexing.every_axis is not None
+
+
+takes_numpy_keys = pytest.mark.skipif(_refuses_numpy_keys(), reason="the library refuses keys NumPy takes")
+"""For a test of the swapped files that checks answers written out for keys the Array API leaves out.
+
+array-api-strict refuses a key that names fewer axes than the array has,
+and a slice past its axis: the answers written out for NumPy do not hold.
+"""
+
+
 def _library() -> Any:
     """The adapter of `LIBRARY`, loaded by path on first use: torch and JAX are not imported before."""
     if _state["library"] is None:
@@ -459,6 +475,10 @@ UNKNOWN_BY_DESIGN: dict[str, tuple[str, ...]] = {
         "index: mlx's slice divides by its step",
         # MLX brings a negative integer of a tuple into range twice: the rules answer an axis that may be so.
         "index: mlx brings a negative integer of a tuple into range twice",
+    ),
+    "array-api-strict": (
+        # The Array API's zeros_like takes no shape=: no call stands for it.
+        "zeros_like takes no shape=",
     ),
 }
 """Phrases in the reasons a library's rules give `Unknown` for known sizes by its decisions, not for want of a rule."""
@@ -681,16 +701,17 @@ def at_most_elements(*sizes: int) -> None:
         raise TooLarge(f"a result of {sizes} would hold more than {MOST_ELEMENTS:,} elements")
 
 
-ELEMENT = {"torch": "float32", "mlx": "float32"}
+ELEMENT = {"torch": "float32", "mlx": "float32", "array-api-strict": "float32"}
 """The element type of `empty`'s arrays in a library whose functions refuse `int8` for its type, not for a shape.
 
 torch's `mean`, `std` and `var` refuse an integer tensor with `NotImplementedError`,
 and `quantile` with `RuntimeError`; `median` takes one. MLX's `matmul`,
 and so `inner`, `dot` and `tensordot`, refuse integers with `ValueError`.
+The Array API's `mean`, `std` and `var` take floats only, `TypeError`.
 """
 
 
-REDUCED_TYPES: tuple[type, ...] = (np.float64,) if LIBRARY == "torch" else (np.float64, np.int8)
+REDUCED_TYPES: tuple[type, ...] = (np.float64,) if LIBRARY in ("torch", "array-api-strict") else (np.float64, np.int8)
 """The element types the named reductions are held at: torch's `mean`, `std` and others refuse an integer tensor."""
 
 

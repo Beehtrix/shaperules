@@ -75,7 +75,10 @@ from shaperules import _context, _dialect, dtypes  # noqa: E402
 from shaperules._libraries import NUMPY, codes, raises  # noqa: E402
 from shaperules._raises import relabel  # noqa: E402
 
-MAPS = {"torch": raises.TORCH, "jax64": raises.JAX64, "jax32": raises.JAX32, "mlx": raises.MLX}
+MAPS = {
+    "torch": raises.TORCH, "jax64": raises.JAX64, "jax32": raises.JAX32, "mlx": raises.MLX,
+    "array-api-strict": raises.ARRAY_API_STRICT,
+}
 
 
 def resolve(name: str, error: BaseException) -> bool:

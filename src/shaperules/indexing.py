@@ -27,6 +27,7 @@ from .dims import (
     Shape,
     ShapeLike,
     Sizes,
+    add,
     as_shape,
     at_least,
     at_most,
@@ -35,6 +36,7 @@ from .dims import (
     fmt,
     fmt_shape,
     fresh,
+    never_negative,
     prod,
     ranked,
     run_at,
@@ -202,6 +204,9 @@ def general_index(shape: ShapeLike | str, key: IndexItem | Sequence[IndexItem]) 
         if past is not None:
             return past
     items = [_item(item) for item in given]
+    standard = _standard(entries, given, items, ix)
+    if isinstance(standard, Refused):
+        return standard
     if ix.booleans is not None and any(isinstance(item, Mask) for item in items):
         # A library that takes no boolean index, as MLX, refuses one before it reads the key's other items.
         return Refused(ix.booleans)
@@ -233,6 +238,10 @@ def general_index(shape: ShapeLike | str, key: IndexItem | Sequence[IndexItem]) 
     ):
         return Refused(ix.empty_nested_list)
     answer = _indexed(entries, items, ix)
+    if isinstance(standard, Unknown):
+        # The Array API may refuse the key where its sizes are not known; elsewhere NumPy's answer stands.
+        likely = answer.likely if isinstance(answer, Unknown) else answer
+        return Unknown(standard.reason, likely)
     if ix.max_index_arrays is None:
         return answer
     count = sum(_arrays(item) for item in items)
@@ -255,6 +264,140 @@ def general_index(shape: ShapeLike | str, key: IndexItem | Sequence[IndexItem]) 
         return Unknown(reason, answer.likely)
     # The mask fits at every size: the elements differ only where an axis of the mask is 0 and the array's not.
     return Unknown(reason, limited.likely if isinstance(limited, Unknown) else limited)
+
+
+def _standard(
+    entries: Shape, given: tuple[Any, ...], items: list[Any], ix: Indexing
+) -> Refused | Unknown[Shape] | None:
+    """The refusal of a key the Array API leaves out, as array-api-strict checks it before NumPy reads it; else None.
+
+    Under a library that refuses none (`Indexing.bool_items` and the five
+    fields after it), None. Otherwise, in array-api-strict's order, each
+    an `IndexError`: a bool, or a list, a tuple or a range, item by item;
+    then, unless the key holds several `...`, which NumPy refuses itself,
+    a key with no `...` and no mask naming fewer axes than the array has;
+    an index array beside a slice, a `...` or a mask; and, pairing each
+    item but `None` and `...` with the axes in turn, those of the `...`
+    left out, a slice whose start or stop is outside its axis, and a mask
+    in a key of more than one item. A pair past the last axis is not
+    checked, as array-api-strict zips the two. Each check that may refuse
+    for some sizes and not others is `Unknown`, and the first that refuses
+    at every size is the answer, since each refusal is the same class.
+    """
+    if (
+        ix.bool_items is None and ix.sequence_items is None and ix.every_axis is None
+        and ix.arrays_beside_integers is None and ix.mask_alone is None and ix.slice_bounds is None
+    ):
+        return None
+    for raw in given:
+        if ix.bool_items is not None and is_bool(raw):
+            return Refused(ix.bool_items)
+        if ix.sequence_items is not None and isinstance(raw, (list, tuple, range)):
+            return Refused(ix.sequence_items)
+    ellipses = sum(1 for item in items if item is Ellipsis)
+    if ellipses > 1:
+        return None
+    name = LIBRARY.get().name
+    single = [item for item in items if item is not None and item is not Ellipsis]
+    masks = any(isinstance(item, Mask) for item in items)
+    at = run_at(entries)
+    least = len(entries) - (at is not None)
+    doubt: Unknown[Shape] | None = None
+    if ix.every_axis is not None and not ellipses and not masks and len(single) < len(entries):
+        if len(single) < least:
+            return Refused(ix.every_axis)
+        doubt = Unknown(
+            f"index: {name} asks for '...' where a key names fewer axes than the array has, and a run of "
+            f"{fmt_shape(entries)} leaves how many open"
+        )
+    if (
+        ix.arrays_beside_integers is not None
+        and any(isinstance(item, IntArray) for item in items)
+        and (ellipses or masks or any(isinstance(item, slice) for item in items))
+    ):
+        return Refused(ix.arrays_beside_integers)
+    if ix.mask_alone is None and ix.slice_bounds is None:
+        return doubt
+    checked = [item for item in single if isinstance(item, (slice, Mask))]
+    if not checked:
+        return doubt
+    if at is not None:
+        sides = _standard_sides(entries, items, single, at)
+        if sides is None:
+            return doubt or Unknown(
+                f"index: {name} checks each slice and mask of the key against its axis, and a run of "
+                f"{fmt_shape(entries)} leaves which axis open"
+            )
+        paired = sides
+    else:
+        nonexpanding = [item for item in items if item is not None]
+        indexed = tuple(entries)
+        if ellipses:
+            start = nonexpanding.index(Ellipsis)
+            indexed = indexed[:start] + indexed[len(entries) - (len(single) - start):]
+        paired = [(item, cast(Dim, size)) for item, size in zip(single, indexed, strict=False)]
+    for item, size in paired:
+        if isinstance(item, Mask):
+            if ix.mask_alone is not None and len(given) != 1:
+                return Refused(ix.mask_alone)
+            continue
+        if ix.slice_bounds is None or not isinstance(item, slice):
+            continue
+        for bound in (_slices.part(item.start), _slices.part(item.stop)):
+            if bound is None:
+                continue
+            within = _within(bound, size)
+            if within is False:
+                return Refused(ix.slice_bounds)
+            if within is None and doubt is None:
+                doubt = Unknown(
+                    f"index: {name} refuses a slice bound outside its axis, and {fmt(bound)} may be outside "
+                    f"-{fmt(size)} to {fmt(size)}"
+                )
+    return doubt
+
+
+def _standard_sides(entries: Shape, items: list[Any], single: list[Any], at: int) -> list[tuple[Any, Dim]] | None:
+    """Each item of the key paired with its axis in a shape with a run, as array-api-strict pairs them; None if a run's.
+
+    The items before a `...` take the first axes and those after it the
+    last ones, and with no `...` they take the first. None where an item
+    the check reads falls in the run, or where the key may hold more items
+    than the array has axes, which pairs them otherwise.
+    """
+    least = len(entries) - 1
+    if len(single) > least:
+        return None
+    before = len(single)
+    if Ellipsis in items:
+        before = sum(1 for item in items[:items.index(Ellipsis)] if item is not None)
+    paired: list[tuple[Any, Dim]] = []
+    for place, item in enumerate(single):
+        if not isinstance(item, (slice, Mask)):
+            continue
+        axis = place if place < before else len(entries) - (len(single) - place)
+        if (axis >= at) if place < before else (axis <= at):
+            return None
+        paired.append((item, cast(Dim, entries[axis])))
+    return paired
+
+
+def _within(bound: Dim, size: Dim) -> bool | None:
+    """Whether a slice's bound is within `-size` to `size`, as array-api-strict asks; None where not proven."""
+    if isinstance(bound, int) and isinstance(size, int):
+        return -size <= bound <= size
+    if isinstance(size, AnyDim) or isinstance(bound, AnyDim):
+        return None
+    if isinstance(bound, int):
+        if at_least(size, abs(bound)):
+            return True
+        return False if at_most(size, abs(bound) - 1) else None
+    above, below = sub(size, bound), add(size, bound)
+    if never_negative(above) and never_negative(below):
+        return True
+    if at_most(above, -1) or at_most(below, -1):
+        return False
+    return None
 
 
 def _doubled(entries: Shape, items: list[Any]) -> list[Any] | Unknown[Shape]:

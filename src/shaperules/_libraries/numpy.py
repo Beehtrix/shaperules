@@ -73,6 +73,12 @@ INDEXING = Indexing(
     negative_doubled=False,
     booleans=None,
     default_int_key=False,
+    bool_items=None,
+    sequence_items=None,
+    every_axis=None,
+    arrays_beside_integers=None,
+    mask_alone=None,
+    slice_bounds=None,
 )
 
 # Nine records: the eight kinds `axes.py` once named, with strict split by NumPy 2.1 to 2.4's quirk.
@@ -250,6 +256,7 @@ NUMPY = Library(
         reduce_repeated_axis=RepeatedAxisOrder.RANGE_FIRST, moveaxis_alike=False, moveaxis_one_axis=False,
         transpose_repeated_axis=RepeatedAxisOrder.REPEATED_FIRST,
         squeeze_repeated_axis=RepeatedAxisOrder.REPEATED_FIRST,
+        squeeze_needs_an_axis=None,
     ),
     joins=Joins(empty_1d_operand=EmptyOperand.JOINED, scalars_first=False, flat_axis=True),
     # NumPy 2.5 refuses the repeated axis first; 2.1 indexes the shapes first and raises IndexError.
@@ -261,6 +268,7 @@ NUMPY = Library(
         outer_vectors_only=False,
         negative_count_refused=False,
         axes_spelling=AxesSpelling.ANY_INTEGERS,
+        vecdot_pads=False,
     ),
     functions=Functions(
         clip_needs_a_bound=False,
@@ -279,11 +287,13 @@ NUMPY = Library(
         diff_ends_strict=False,
         broadcast_to_keeps_size=False,
         broadcast_needs_shapes=False,
+        like_shape=True,
         int_as_shape=frozenset({"tile", "reshape", "broadcast_to", "broadcast"}),
     ),
     arguments=ARGUMENTS,
     # The rules name NumPy's exceptions.
     lone_int_by_value=True,
+    numbers_alone_promoted=True,
     bool_as_array=True,
     bool_refused_with_numbers=frozenset(),
     ints_converted_first=True,

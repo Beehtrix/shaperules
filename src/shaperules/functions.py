@@ -115,11 +115,16 @@ def like(
 
     Returns:
         The shape. `Refused`, raising `ValueError`, for a negative size.
+        Under a library whose `zeros_like` takes no `shape=`, as the Array
+        API's, a shape given has no counterpart: `Unknown` (`Functions.like_shape`).
     """
     if new_shape is None:
         return Known(ranked(shape))
     as_shape(shape)  # The operand is checked to be a shape even where its sizes are not read.
     wanted = shape_argument(new_shape)
+    library = LIBRARY.get()
+    if not library.functions.like_shape:
+        return Unknown(f"like: {library.name}'s zeros_like takes no shape=, so no call stands for this one")
     too_large = past_intp_in("like", wanted)
     if too_large is not None:
         return too_large

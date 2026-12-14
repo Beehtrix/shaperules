@@ -79,6 +79,12 @@ INDEXING = Indexing(
     negative_doubled=False,
     booleans=None,
     default_int_key=False,
+    bool_items=None,
+    sequence_items=None,
+    every_axis=None,
+    arrays_beside_integers=None,
+    mask_alone=None,
+    slice_bounds=None,
 )
 
 _ONE_AXIS = frozenset({"max", "min", "prod", "median", "nanmedian", "quantile", "nanquantile", "percentile",
@@ -143,6 +149,7 @@ AXES = Axes(
     moveaxis_one_axis=False,
     transpose_repeated_axis=RepeatedAxisOrder.REPEATED_FIRST,
     squeeze_repeated_axis=RepeatedAxisOrder.REPEATED_FIRST,
+    squeeze_needs_an_axis=None,
 )
 
 JOINS = Joins(empty_1d_operand=EmptyOperand.DROPPED, scalars_first=True, flat_axis=False)
@@ -155,6 +162,7 @@ PRODUCTS = Products(
     outer_vectors_only=True,
     negative_count_refused=True,
     axes_spelling=AxesSpelling.INT_OR_TWO_SEQUENCES,
+    vecdot_pads=False,
 )
 
 FUNCTIONS = Functions(
@@ -174,6 +182,7 @@ FUNCTIONS = Functions(
     diff_ends_strict=True,
     broadcast_to_keeps_size=True,
     broadcast_needs_shapes=False,
+    like_shape=True,
     int_as_shape=frozenset(),
 )
 
@@ -213,6 +222,7 @@ TORCH = Library(
     products=PRODUCTS,
     functions=FUNCTIONS,
     lone_int_by_value=True,
+    numbers_alone_promoted=True,
     # Asked of every ufunc and product beside every input (#167, #188).
     bool_as_array=False,
     bool_refused_with_numbers=frozenset({"ufunc_dtypes", "product_dtype"}),

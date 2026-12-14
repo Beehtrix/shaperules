@@ -984,12 +984,18 @@ def squeeze(shape: ShapeLike | str, axis: Axis = None, *, facts: Facts | None = 
     Returns:
         The squeezed shape. With `axis=None` a size that may or may not be
         1 makes the answer `Unknown`: the rank itself depends on it, and
-        the cases say which axes go for which sizes.
+        the cases say which axes go for which sizes. Under a library whose
+        `squeeze` needs its axes named, as the Array API's, `axis=None` is
+        refused before the shape's sizes are read (`Axes.squeeze_needs_an_axis`).
     """
     # The facts are read in one place: each "size is 1" is a condition,
     # and the facts settle it or leave it to the cases. They are the facts
     # set for the call, which a rule calling this one may have set.
     known = ACTIVE.get()
+    needs = LIBRARY.get().axes.squeeze_needs_an_axis
+    if axis is None and needs is not None:
+        as_shape(shape)  # The operand is checked to be a shape, a run too, though its sizes are not read.
+        return Refused(needs)
     operand = ranked(shape)
     if axis is None:
         # `_squeezed` with every axis, written out: this is the common call.
