@@ -405,6 +405,9 @@ def test_result_type_of_python_int_values_is_the_librarys() -> None:
     if not PROFILE.dtypes.numbers_promoted:
         # MLX's `result_type` takes arrays and element types only.
         assert isinstance(typed, Refused) and typed.refusal.kind == "no-promotion"
+    elif not PROFILE.numbers_alone_promoted:
+        # The Array API's `result_type` needs an array or an element type beside the numbers.
+        assert isinstance(typed, Refused) and typed.refusal.kind == "numbers-alone"
     elif PROFILE.lone_int_by_value:
         assert isinstance(typed, Unknown) and typed.likely == default
     else:
@@ -418,8 +421,8 @@ def test_result_type_of_python_int_values_is_the_librarys() -> None:
             # Only where the library makes what is not an array of a type covered.
             assert got == (OTHER,), (value, answer, got)
     for value in [*FLOAT_VALUES, *COMPLEX_VALUES, True, False]:
-        # MLX's `result_type` refuses any Python number, alone too.
-        got = alone(value) if PROFILE.dtypes.numbers_promoted else promoted(value)
+        # MLX's `result_type` refuses any Python number, alone too, and the Array API's one alone.
+        got = alone(value) if PROFILE.dtypes.numbers_promoted and PROFILE.numbers_alone_promoted else promoted(value)
         assert agrees(rules.result_type(value), got), value
 
 
@@ -503,6 +506,25 @@ def test_a_refusal_by_value_names_its_kind_and_class() -> None:
         typed = rules.ufunc_dtype("add", "float32", int)
         assert isinstance(typed, Unknown) and typed.likely == Known("float32")
         assert rules.result_type("int8", 1).refusal.kind == "no-promotion"  # type: ignore[union-attr]
+    elif LIBRARY == "array-api-strict":
+        # A Python int must fit the array's type, and a float meets floats only.
+        assert rules.ufunc_dtype("add", "int8", 127) == Known("int8")
+        overflow = rules.ufunc_dtype("add", "int8", 1000)
+        assert (overflow.refusal.kind, overflow.refusal.raises) == ("int-overflow", "OverflowError")
+        assert "array-api-strict" in overflow.refusal.message
+        assert rules.ufunc_dtype("add", "float32", 2**63) == Known("float32")
+        assert rules.ufunc_dtype("add", "int8", 1.5).refusal.kind == "no-loop"  # type: ignore[union-attr]
+        power = rules.ufunc_dtype("power", "int8", -1)
+        assert (power.refusal.kind, power.refusal.raises) == ("negative-power", "ValueError")
+        # A shift by a negative count is refused before anything else is read.
+        shift = rules.ufunc_dtype("bitwise_left_shift", "int8", -1)
+        assert (shift.refusal.kind, shift.refusal.raises) == ("int-value", "ValueError")
+        typed = rules.ufunc_dtype("add", "float32", int)
+        assert isinstance(typed, Unknown) and typed.likely == Known("float32")
+        assert rules.result_type("int8", 1) == Known("int8")
+        assert rules.result_type("int8", 1000).refusal.kind == "int-overflow"  # type: ignore[union-attr]
+        alone_ = rules.result_type(1)
+        assert (alone_.refusal.kind, alone_.refusal.raises) == ("numbers-alone", "ValueError")
     else:
         default = PROFILE.dtypes.WEAK_DEFAULT[int]
         edge = 2**31 if default == "int32" else 2**63
@@ -628,7 +650,8 @@ def filled(dtype: str, shape: tuple[int, ...], value: Any) -> Any:
         if value == 1:
             _filled[key] = ones
         else:
-            module = {"numpy": "numpy", "torch": "torch", "mlx": "mlx.core"}.get(LIBRARY, "jax.numpy")
+            modules = {"numpy": "numpy", "torch": "torch", "mlx": "mlx.core", "array-api-strict": "array_api_strict"}
+            module = modules.get(LIBRARY, "jax.numpy")
             xp = importlib.import_module(module)
             try:
                 with warnings.catch_warnings():
@@ -648,8 +671,11 @@ def given(operand: Any, shape: tuple[int, ...] = (1,), value: Any = 1) -> Any:
     return stand_in(operand, shape)
 
 
-OF_THE_DATA = ("negative integer powers", "ZeroDivisionError")
-"""What a library says when it refuses the values its arrays hold, which no rule here reads."""
+OF_THE_DATA = ("negative integer powers", "ZeroDivisionError", "is only defined for x2 >= 0")
+"""What a library says when it refuses the values its arrays hold, which no rule here reads.
+
+array-api-strict refuses a shift by an array that holds a negative count.
+"""
 
 
 def of_the_data(got: Any, value: Any) -> bool:
@@ -874,11 +900,13 @@ def test_product_of_an_operand_with_no_axes_is_the_librarys(name: str) -> None:
     """A 0-d operand of a product, in either place and both, beside each type and beside Python numbers."""
     function = library().call(name)
     call = (lambda a, b: function(a, b, 0)) if name == "tensordot" else function
+    # The Array API's vecdot pads a 0-d operand to one axis of size 1, which an axis of 2 does not meet.
+    shape = (1,) if name == "vecdot" and PROFILE.products.vecdot_pads else (2,)
     for a, b in PAIRS:
-        with_axes = real(call, stand_in(a, (2,)), stand_in(b, (2,)))
+        with_axes = real(call, stand_in(a, shape), stand_in(b, shape))
         for form in with_no_axes(a, b):
             answer = rules.product_dtype(name, *form)
-            for value, got in answers(call, form, (2,)):
+            for value, got in answers(call, form, shape):
                 assert agrees(answer, got), (name, form, value, answer, got)
             if isinstance(answer, Refused) and name in ("matmul", "vecdot"):
                 # Refused for having no axes only where arrays with axes are taken; else for the types, as they are.
@@ -966,6 +994,21 @@ def test_operators_and_operands_with_no_axes_by_example() -> None:
         assert (scalar.refusal.kind, scalar.refusal.raises) == ("vecdot-scalar", "ValueError")
         # MLX's matmul takes no integers.
         assert rules.product_dtype("matmul", "int8", "int8").refusal.kind == "no-loop"  # type: ignore[union-attr]
+    elif LIBRARY == "array-api-strict":
+        # A 0-d array promotes as any array of its type; a Python int beside it must fit its type.
+        assert rules.ufunc_dtype("add", "int8", zero) == Known("int64")
+        assert rules.ufunc_dtype("add", ZeroD("int8"), 1000).refusal.kind == "int-overflow"  # type: ignore[union-attr]
+        assert rules.ufunc_dtype("less", 1, "int8", operator=True) == Known("bool")
+        assert rules.ufunc_dtype("add", "int8", "float32").refusal.kind == "no-loop"  # type: ignore[union-attr]
+        scalar = rules.product_dtype("matmul", "int8", ZeroD("int8"))
+        assert (scalar.refusal.kind, scalar.refusal.raises) == ("matmul-scalar", "ValueError")
+        # vecdot pads a 0-d operand to the other's rank, and two of them have no axis to sum.
+        assert rules.product_dtype("vecdot", "int8", ZeroD("int8")) == Known("int8")
+        scalar = rules.product_dtype("vecdot", ZeroD("int8"), ZeroD("int8"))
+        assert (scalar.refusal.kind, scalar.refusal.raises) == ("vecdot-scalar", "IndexError")
+        # Its products take no Python number, a bool neither.
+        assert isinstance(rules.product_dtype("matmul", "int8", True), Refused)
+        assert not TYPES.operators_reflect
     else:
         assert rules.ufunc_dtype("add", "int8", zero) == Known(PROFILE.dtypes.canonical("int64"))
         assert rules.ufunc_dtype("less", 1, "int8", operator=True) == Known("bool")

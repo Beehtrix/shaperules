@@ -385,7 +385,7 @@ def test_a_registered_ufunc_answers_over_numpys_types_only(made_up: Library) -> 
 
 LIBRARIES = {
     "torch": Promotion.LEFT_FOLD, "jax32": Promotion.KIND_ORDERED, "jax64": Promotion.KIND_ORDERED,
-    "mlx": Promotion.LEFT_FOLD,
+    "mlx": Promotion.LEFT_FOLD, "array-api-strict": Promotion.KIND_ORDERED,
 }
 
 
@@ -396,11 +396,11 @@ def test_a_librarys_tables_fit_its_types(name: str) -> None:
     count, width = len(types.names), len(types.inputs)
     assert types.names == tuple(n for n in codes.CODES if n in types.names), "in the registry's order"
     assert types.inputs[:count + 3] == (*types.names, "py:int", "py:float", "py:complex")
-    # A 0-d input for each type whose array with no axes changes a cell: torch's, MLX's bool and integers, and
-    # none of JAX's.
+    # A 0-d input for each type whose array with no axes changes a cell: torch's, MLX's bool and integers,
+    # array-api-strict's in its products, and none of JAX's.
     zero_d = types.inputs[count + 3:]
     assert zero_d == tuple(f"0d:{n}" for n in types.names if f"0d:{n}" in zero_d)
-    assert bool(zero_d) == (name in ("torch", "mlx"))
+    assert bool(zero_d) == (name in ("torch", "mlx", "array-api-strict"))
     assert len(types.result_type_pairs) == (width**2 if zero_d else 0) and set(types.result_type_pairs) <= (
         set(codes.CODES.values()) | codes.REFUSALS | {codes.OTHER, codes.NONE})
     assert set(types.weak_default.values()) <= set(types.names)
@@ -409,7 +409,7 @@ def test_a_librarys_tables_fit_its_types(name: str) -> None:
     for table, cells in [("promotion", types.promotion), *(("weak", c) for c in types.weak.values())]:
         assert set(cells) <= known, table
     assert set(types.can_cast) <= {codes.CASTINGS[c] for c in types.castings} | {codes.NONE}
-    assert types.castings == (("safe",) if name in ("torch", "mlx") else tuple(codes.CASTINGS))
+    assert types.castings == (("safe",) if name in ("torch", "mlx", "array-api-strict") else tuple(codes.CASTINGS))
     for row, (nout, cells) in types.unary.items():
         assert len(cells) == nout * width and set(cells) <= known, row
     for row, (nout, cells) in types.binary.items():

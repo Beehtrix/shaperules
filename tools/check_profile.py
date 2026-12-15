@@ -34,7 +34,8 @@ whole elsewhere, by `tools/generate_tables.py --check` and
 Run it where JAX is installed, as `docs/contributing.md`, "Compare with
 torch and JAX", says:
 
-    .libraries/bin/python tools/check_profile.py                  every profile measured: JAX in both modes, torch, MLX
+    .libraries/bin/python tools/check_profile.py                  every profile measured: JAX in both modes, torch, MLX,
+                                                                  array-api-strict
     .libraries/bin/python tools/check_profile.py --library jax32  one of them, or several, each with --library
 
 The profiles are those of `_dialect.MEASURED`. Each library runs in a
@@ -42,8 +43,9 @@ process of its own, side by side, since JAX's 64-bit mode is global to a
 process. A call whose refusal reads the values of an index array, which
 the rules never see, is counted as unseen rather than wrong. The exit
 status is 1 when any call is wrong, or any guard keeps no call. The
-`JAX (profile)` and `torch (profile)` jobs of CI run it, and for MLX a step
-of the `MLX (profile, property tests, by-value tests)` job.
+`JAX (profile)` and `torch (profile)` jobs of CI run it, and for MLX and
+array-api-strict a step each of the light job, `MLX and array-api-strict
+(profiles, property tests, by-value tests)`.
 """
 from __future__ import annotations
 

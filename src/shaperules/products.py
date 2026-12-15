@@ -435,7 +435,10 @@ def vecdot(a: ShapeLike | str, b: ShapeLike | str, axis: int = -1, *, facts: Fac
         library that broadcasts first, as torch does, broadcasts the
         operands whole and removes `axis` from the result, counted in it,
         as a sum over it would; two operands of one axis each must then be
-        of one size, whatever the axis.
+        of one size, whatever the axis. A library that pads the operands,
+        as the Array API does, takes a negative axis only, and reads it on
+        the operands padded with 1s in front to one rank
+        (`Products.vecdot_pads`).
 
     Example:
         >>> from shaperules import fmt_shape, vecdot
@@ -445,8 +448,9 @@ def vecdot(a: ShapeLike | str, b: ShapeLike | str, axis: int = -1, *, facts: Fac
         '(*B,)'
     """
     left, right = as_shape(a), as_shape(b)
-    broadcasts_first = LIBRARY.get().products.vecdot_broadcasts_first
-    if not broadcasts_first and (not left or not right):
+    decided = LIBRARY.get().products
+    broadcasts_first = decided.vecdot_broadcasts_first
+    if not broadcasts_first and not decided.vecdot_pads and (not left or not right):
         # NumPy refuses an operand with no axes before it reads the axis: a sequence, or one past a C int, too.
         which = 0 if not left else 1
         return refused("vecdot-scalar", f"vecdot: operand {which} has no axes")
@@ -455,6 +459,11 @@ def vecdot(a: ShapeLike | str, b: ShapeLike | str, axis: int = -1, *, facts: Fac
         return wide
     if broadcasts_first:
         return _vecdot_broadcast(left, right, axis)
+    if decided.vecdot_pads:
+        padded = _vecdot_padded(left, right, _index(axis))
+        if not isinstance(padded, tuple):
+            return padded
+        left, right = padded
     for operand in (left, right):
         if min_rank(operand) == 0:
             # NumPy refuses an operand with no axes before it reads the axis.
@@ -487,6 +496,39 @@ def vecdot(a: ShapeLike | str, b: ShapeLike | str, axis: int = -1, *, facts: Fac
         [partial(meet_split, core_sizes, refusal, keep=False)] if isinstance(core, Unknown) else []
     )
     return with_cases(answer, [*core_pieces, *leading_pieces])
+
+
+def _vecdot_padded(left: Shape, right: Shape, axis: int) -> tuple[Shape, Shape] | Refused | Unknown[Shape]:
+    """The operands of `vecdot` as the Array API reads them, padded with 1s in front to one rank, or its refusal.
+
+    The axis must be negative, and at least `-max(1, rank)` of the larger
+    rank, each a `ValueError`; two operands with no axes are refused,
+    `IndexError`. Where each operand has the axis among its own last axes,
+    a run's too, they are given back as they are, and NumPy's reading
+    follows: padding changes nothing there. Elsewhere a run leaves the
+    padding open.
+    """
+    name = LIBRARY.get().name
+    if axis >= 0:
+        return refused("vecdot-axis", f"vecdot: {name} takes a negative axis only, not {axis}")
+
+    def own(shape: Shape) -> bool:
+        at = run_at(shape)
+        return (len(shape) if at is None else len(shape) - at - 1) >= -axis
+
+    if own(left) and own(right):
+        return left, right
+    listing = f"{fmt_shape(left)} and {fmt_shape(right)}"
+    if any_run((left, right)):
+        return Unknown(f"vecdot: {name} pads {listing} to one rank, which a run leaves open, before it reads the axis")
+    rank = max(len(left), len(right))
+    if -axis > max(1, rank):
+        message = f"vecdot: axis {axis} is out of range for {listing}, padded to {rank} axes"
+        return refused("axis-out-of-range", message, "AxisError", axis=axis)
+    if not rank:
+        message = f"vecdot: {name} finds no axis {axis} in two operands with no axes"
+        return refused("vecdot-scalar", message, "IndexError")
+    return (1,) * (rank - len(left)) + left, (1,) * (rank - len(right)) + right
 
 
 def _vecdot_broadcast(left: Shape, right: Shape, axis: int) -> Outcome[Shape]:

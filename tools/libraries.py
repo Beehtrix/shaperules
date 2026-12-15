@@ -910,8 +910,7 @@ class _Strict(Library):
             return xp.permute_dims(a, tuple(reversed(range(a.ndim))) if axes is None else tuple(axes))
 
         def squeeze(a: Any, axis: Any = None) -> Any:
-            if axis is None:
-                raise NoCounterpart("squeeze needs an axis")
+            # `axis=None` is asked as it is: the standard's squeeze needs its axes named, and refuses it.
             return xp.squeeze(a, axis=axis)
 
         def cumulative(a: Any, axis: Any = None) -> Any:
@@ -933,7 +932,7 @@ class _Strict(Library):
             "transpose": [Call("xp.permute_dims", transpose, "axes=None: the axes reversed")],
             "concatenate": [Call("xp.concat", lambda arrays, axis=0: xp.concat(list(arrays), axis=axis))],
             "stack": [Call("xp.stack", lambda arrays, axis=0: xp.stack(list(arrays), axis=axis))],
-            "squeeze": [Call("xp.squeeze", squeeze, "an axis is required")],
+            "squeeze": [Call("xp.squeeze", squeeze, "axis by keyword")],
             "cumsum": [Call("xp.cumulative_sum", cumulative, "axis=None: of the array reshaped to (-1,), axis=0")],
             "zeros_like": [Call("xp.zeros_like", zeros_like, "no shape=")],
             "repeat": [Call("xp.repeat", lambda a, repeats, axis=None: xp.repeat(
@@ -970,7 +969,8 @@ class _Strict(Library):
     def native(self, value: Any) -> Any:
         if isinstance(value, tuple):
             return tuple(self.native(item) for item in value)
-        if isinstance(value, np.ndarray):
+        if isinstance(value, (np.ndarray, np.bool_)):
+            # A NumPy bool is a mask with no axes, as NumPy reads it: a bool array with no axes, not a Python bool.
             return self._xp.asarray(value)
         if isinstance(value, np.generic):
             return value.item()
@@ -981,6 +981,29 @@ class _Strict(Library):
 
     def type_name(self, dtype: Any) -> str:
         return str(dtype).removeprefix("array_api_strict.")
+
+    def kind(self, name: str) -> tuple[str, int]:
+        xp = self._xp
+        dtype = self.dtype(name)
+        if dtype == xp.bool:
+            return "b", 1
+        for kind, category in (("c", "complex floating"), ("f", "real floating"), ("u", "unsigned integer"),
+                               ("i", "signed integer")):
+            if xp.isdtype(dtype, category):
+                info = xp.iinfo(dtype) if kind in "ui" else xp.finfo(dtype)
+                return kind, info.bits // 8 * (2 if kind == "c" else 1)
+        raise ValueError(name)
+
+    def result_type(self, *operands: Any) -> str:
+        return self.type_name(self._xp.result_type(*(self._operand(operand) for operand in operands)))
+
+    def can_cast(self, a: str, b: str, casting: str = "safe") -> bool:
+        # The standard's `can_cast` takes no casting rule: its one rule is read as NumPy's "safe".
+        assert casting == "safe", casting
+        return bool(self._xp.can_cast(self.dtype(a), self.dtype(b)))
+
+    def scalar_type(self, value: Any) -> str:
+        return self.type_name(self._xp.asarray(value).dtype)
 
 
 def array_api_strict() -> Library:

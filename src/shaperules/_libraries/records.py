@@ -421,6 +421,56 @@ class Indexing:
     `OverflowError`, refused as `argument-overflow`. A NumPy integer
     keeps its own type, and a slice's bounds are read as they are.
     """
+    bool_items: Refusal | None
+    """The refusal of a Python bool anywhere in the key, or None where it is a mask with no axes.
+
+    The Array API takes no bool as an index: array-api-strict refuses
+    `a()[True]` and `x[None, False]` with `IndexError`, while a bool array
+    with no axes, `Mask(())`, is a mask as in NumPy. A NumPy bool is not
+    this field's: the facade refuses it as an item that is not an index
+    before a rule reads the key. Read with `sequence_items`, item by item
+    in the order written, before the rest of the key.
+    """
+    sequence_items: Refusal | None
+    """The refusal of a list, a tuple or a range anywhere in the key, or None where each is an index array.
+
+    The Array API indexes by arrays, not by Python sequences:
+    array-api-strict refuses `x[[0, 1]]` and `x[0, [0, 1]]` with
+    `IndexError`. `list_key`, read first, refuses a key that is a list
+    for a reason of its own.
+    """
+    every_axis: Refusal | None
+    """The refusal of a key with no `...` and no mask naming fewer axes than the array has; None where `:` fills them.
+
+    NumPy indexes the axes a key does not name whole. The Array API asks
+    for a `...` there: array-api-strict refuses `a(2, 3)[0]` and
+    `a(2,)[None]` with `IndexError`. `None` names no axis.
+    """
+    arrays_beside_integers: Refusal | None
+    """The refusal of an index array beside a slice, a `...` or a mask, or None where they are taken together.
+
+    The Array API takes index arrays beside integers and `None` only:
+    array-api-strict refuses `a(2, 3)[array([0, 1]), :]` with `IndexError`.
+    An index array with no axes is one too.
+    """
+    mask_alone: Refusal | None
+    """The refusal of a mask beside another item of the key, or None where they are taken together.
+
+    The Array API takes a mask only as the whole key: array-api-strict
+    refuses `a(2, 3)[mask(2,), ...]` with `IndexError`. It pairs the items
+    of the key but `None` and `...` with the axes in turn, and checks a
+    mask, and the bounds of a slice (`slice_bounds`), only where the item
+    meets an axis: `a(2,)[0, 0, Mask(())]` reaches NumPy, which refuses
+    it for too many indices.
+    """
+    slice_bounds: Refusal | None
+    """The refusal of a slice whose start or stop is outside `-n` to `n` on an axis of size `n`; None where any is.
+
+    The Array API leaves such a slice unspecified, and array-api-strict
+    refuses it with `IndexError`: `a(3,)[:5]` and `a(3,)[-4:]`, where NumPy
+    clips the bounds to the axis. A bound that is a size is held to the
+    axis it slices: `Unknown` where it may fall outside.
+    """
 
 
 @dataclass(frozen=True)
@@ -511,6 +561,12 @@ class Axes:
     twice, as torch and JAX do. MLX brings every axis into range first,
     `RANGE_FIRST`, and raises `IndexError` for axis 4. Not `DEPENDS`.
     """
+    squeeze_needs_an_axis: Refusal | None
+    """The refusal of `squeeze` with no axis, `axis=None`, or None where it removes every axis of size 1.
+
+    The Array API's `squeeze` needs its axes named: array-api-strict raises
+    `ValueError` for `axis=None`, before it reads the array.
+    """
 
 
 @dataclass(frozen=True)
@@ -566,6 +622,19 @@ class Products:
     """Whether `tensordot` refuses a negative count of axes, as torch's does, rather than summing over none."""
     axes_spelling: AxesSpelling
     """The spellings of `axes` `tensordot` takes; any other is a `TypeError`."""
+    vecdot_pads: bool
+    """Whether `vecdot` takes a negative axis only, and pads the shorter operand's shape with 1s in front first.
+
+    As the Array API's `vecdot` does from its 2023.12 version: an axis of 0
+    or more is refused, and so is one below `-max(1, rank)`, the larger
+    rank, both `ValueError`. The two padded sizes at the axis must be
+    equal, with no stretching of a 1, and the rest of the padded shapes
+    broadcast: `vecdot(a(), a(1,), axis=-1)` is `()` and
+    `vecdot(a(1,), a(1, 3), axis=-2)` is `(3,)`, where NumPy refuses an
+    operand with no axes, or one with too few for the axis. Two operands
+    with no axes are refused, `IndexError`. Where each operand has the
+    axis among its own, the answer is NumPy's.
+    """
 
 
 @dataclass(frozen=True)
@@ -643,6 +712,11 @@ class Functions:
     MLX refuses `broadcast_shapes()` with `ValueError`, and an integer as
     a shape, a Python int too, with `RuntimeError`. NumPy, torch and JAX
     give `()` for no shape.
+    """
+    like_shape: bool
+    """Whether `zeros_like` and its kin take `shape=`. Where not, a call with a shape has no counterpart: `Unknown`.
+
+    The Array API's `zeros_like` takes the array's shape only.
     """
     int_as_shape: frozenset[str]
     """The rules of `tile`, `reshape`, `broadcast_to` and `broadcast` that take one integer where a shape is wanted.
@@ -1047,6 +1121,15 @@ class Library:
     is; torch's `result_type` takes no lone number, so the answer is the
     type of `torch.tensor` of it. JAX's `jnp.result_type` makes no array
     and gives the default integer whatever the value: False.
+    """
+    numbers_alone_promoted: bool
+    """Whether `result_type` answers for Python numbers with no array or element type beside them.
+
+    NumPy gives their default type, `result_type(1, 2.0)` `float64`. The
+    Array API's `result_type` needs an array or an element type among its
+    operands: array-api-strict raises `ValueError`, refused as
+    `numbers-alone`. A library whose `result_type` takes no Python number
+    at all, as MLX's, refuses them before this is read.
     """
     bool_as_array: bool
     """Whether a Python bool given as itself is read as an array of `bool`, which the tables answer for.

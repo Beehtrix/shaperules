@@ -422,7 +422,8 @@ def test_the_dtypes_functions_answer_for_the_library() -> None:
 
 
 def test_a_library_not_answered_for() -> None:
-    with pytest.raises(ValueError, match="do not answer for 'cupy'; they answer for 'jax', 'mlx', 'numpy', 'torch'"):
+    known = "'array-api-strict', 'jax', 'mlx', 'numpy', 'torch'"
+    with pytest.raises(ValueError, match=f"do not answer for 'cupy'; they answer for {known}"):
         sr.library("cupy")
 
 
@@ -436,6 +437,13 @@ def test_mlx_takes_no_setting() -> None:
     assert sr.library("mlx") is sr.library("mlx") and sr.library("mlx").name == "mlx"
     with pytest.raises(TypeError, match=r"library\('mlx'\) does not take the settings given: x64"):
         sr.library("mlx", x64=False)
+
+
+def test_array_api_strict_takes_no_setting() -> None:
+    strict = sr.library("array-api-strict")
+    assert strict is sr.library("array-api-strict") and strict.name == "array-api-strict"
+    with pytest.raises(TypeError, match=r"library\('array-api-strict'\) does not take the settings given: api_version"):
+        sr.library("array-api-strict", api_version="2024.12")
 
 
 def test_numpy_takes_no_setting() -> None:
@@ -460,7 +468,7 @@ def test_a_library_is_added_with_its_settings(monkeypatch: pytest.MonkeyPatch) -
     assert isinstance(wide.index((2,), 0), sr.Unknown) and isinstance(narrow.index((2,), 0), sr.Known)
     with pytest.raises(TypeError, match="does not take the settings given: bits"):
         sr.library("test", bits=64)
-    with pytest.raises(ValueError, match="they answer for 'jax', 'mlx', 'numpy', 'test', 'torch'"):
+    with pytest.raises(ValueError, match="they answer for 'array-api-strict', 'jax', 'mlx', 'numpy', 'test', 'torch'"):
         sr.library("cupy")
 
 

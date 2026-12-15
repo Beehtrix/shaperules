@@ -10,6 +10,7 @@ from hypothesis import strategies as st
 import shaperules as sr
 from shaperules import _context, dtypes, elementwise, indexing
 from shaperules._libraries import NUMPY, Library
+from shaperules._libraries.array_api_strict import ARRAY_API_STRICT
 from shaperules._libraries.jax import JAX32
 from shaperules._libraries.mlx import MLX
 from shaperules._libraries.records import Decision, Indexing, IntRole, MaskAxis
@@ -91,12 +92,20 @@ OTHER = dataclasses.replace(
         # NumPy's, so that the decisions of the masks are read: MLX's profile, which refuses them, is asked below.
         booleans=None,
         default_int_key=False,
+        # NumPy's too, so that the fast path is taken: array-api-strict's profile, which refuses the keys the Array
+        # API leaves out, is asked below.
+        bool_items=None,
+        sequence_items=None,
+        every_axis=None,
+        arrays_beside_integers=None,
+        mask_alone=None,
+        slice_bounds=None,
     ),
 )
 
 
 @RUNS
-@given(st.one_of(concrete_shapes(), mixed_shapes), keys, st.sampled_from([OTHER, JAX32, MLX]))
+@given(st.one_of(concrete_shapes(), mixed_shapes), keys, st.sampled_from([OTHER, JAX32, MLX, ARRAY_API_STRICT]))
 def test_index_under_another_library(shape: tuple[object, ...], key: object, profile: Library) -> None:
     token = _context.LIBRARY.set(profile)
     try:
@@ -130,6 +139,21 @@ def test_index_hands_on_what_it_does_not_answer() -> None:
     assert _fast.index([3], 0) is None
     assert _fast.index((3,), slice(None, None, 0)) is None
     assert _fast.index((5, 3), (..., slice(1, None))) == sr.Known((5, 2))
+
+
+def test_index_is_left_to_a_library_that_refuses_the_keys_the_array_api_leaves_out() -> None:
+    from shaperules import _fast
+
+    token = _context.LIBRARY.set(ARRAY_API_STRICT)
+    try:
+        # Each would be answered under NumPy: a key that names fewer axes, and a slice past its axis.
+        assert _fast.index((5, 3), 0) is None
+        assert _fast.index((5,), slice(None, 9)) is None
+        assert isinstance(sr.index((5, 3), 0), sr.Refused)
+        assert isinstance(sr.index((5,), slice(None, 9)), sr.Refused)
+        assert sr.index((5, 3), (0, ...)) == sr.Known((3,))
+    finally:
+        _context.LIBRARY.reset(token)
 
 
 def test_ufunc_dtype_by_name_is_the_table() -> None:

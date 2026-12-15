@@ -112,10 +112,12 @@ jobs:
     # are the one list of the checks. Each downstream job takes its matrix
     # from this job's outputs, the entries that must measure, each with the
     # key of its marker, and is skipped when there are none. An entry with a
-    # `job` is not a matrix entry but a step of that job: MLX's profile,
-    # property tests and by-value tests are steps of the one mlx job, which
-    # takes from the `mlx` output the key of each that must measure. The
-    # step's summary lists every check, what it does on this run, and its key.
+    # `step` is not a matrix entry but a step of the one light job: MLX's
+    # profile, property tests and by-value tests, and array-api-strict's
+    # tables, element-type exceptions, profile, property tests and by-value
+    # tests. The light job takes from the `light` output the key of each that
+    # must measure, under the name of its step. The step's summary lists
+    # every check, what it does on this run, and its key.
     #
     # A check measures only when it must. `reads` is every file that can
     # change what it finds; `on_main` is more of the package that it reads,
@@ -149,7 +151,7 @@ jobs:
       profiles: ${{ steps.plan.outputs.profiles }}
       properties: ${{ steps.plan.outputs.properties }}
       by_value: ${{ steps.plan.outputs.by_value }}
-      mlx: ${{ steps.plan.outputs.mlx }}
+      light: ${{ steps.plan.outputs.light }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -250,6 +252,22 @@ jobs:
                 "run": "tools/check_raises.py --types-only --library mlx",
                 "reads": "tools/check_raises.py tools/generate_raises.py tools/generate_tables.py tools/compare_libraries.py tools/libraries.py src/shaperules/_libraries/raises.py src/shaperules/dtypes.py src/shaperules/_dialect.py src/shaperules/_gate.py src/shaperules/_raises.py src/shaperules/_libraries/mlx_types.py",
                 "on_main": "src/shaperules"
+              },
+              {
+                "check": "array-api-strict tables",
+                "pins": "numpy|array-api-strict",
+                "run": "tools/generate_tables.py --check --library array-api-strict",
+                "reads": "tools/generate_tables.py tools/libraries.py src/shaperules/_libraries/elements.py src/shaperules/_libraries/array_api_strict_types.py",
+                "on_main": "src/shaperules/_libraries/records.py",
+                "step": "strict_tables"
+              },
+              {
+                "check": "array-api-strict element-type exceptions",
+                "pins": "numpy|array-api-strict",
+                "run": "tools/check_raises.py --types-only --library array-api-strict",
+                "reads": "tools/check_raises.py tools/generate_raises.py tools/generate_tables.py tools/compare_libraries.py tools/libraries.py src/shaperules/_libraries/raises.py src/shaperules/dtypes.py src/shaperules/_dialect.py src/shaperules/_gate.py src/shaperules/_raises.py src/shaperules/_libraries/array_api_strict_types.py",
+                "on_main": "src/shaperules",
+                "step": "strict_raises"
               }
             ]
           PROFILES: |
@@ -272,7 +290,12 @@ jobs:
               {
                 "library": "mlx",
                 "title": "MLX (profile)",
-                "job": "mlx"
+                "step": "mlx_profile"
+              },
+              {
+                "library": "array-api-strict",
+                "title": "array-api-strict (profile)",
+                "step": "strict_profile"
               }
             ]
           PROPERTIES: |
@@ -295,7 +318,12 @@ jobs:
               {
                 "library": "mlx",
                 "title": "MLX (property tests)",
-                "job": "mlx"
+                "step": "mlx_properties"
+              },
+              {
+                "library": "array-api-strict",
+                "title": "array-api-strict (property tests)",
+                "step": "strict_properties"
               }
             ]
           BY_VALUE: |
@@ -334,7 +362,13 @@ jobs:
                 "library": "mlx",
                 "shard": "",
                 "title": "MLX (by-value tests)",
-                "job": "mlx"
+                "step": "mlx_by_value"
+              },
+              {
+                "library": "array-api-strict",
+                "shard": "",
+                "title": "array-api-strict (by-value tests)",
+                "step": "strict_by_value"
               }
             ]
         run: |
@@ -379,16 +413,17 @@ jobs:
             echo "| $1 | $2 | \`$3\` |" >> "$GITHUB_STEP_SUMMARY"
           }
 
-          # The checks that are steps of the mlx job rather than entries of a
-          # matrix: the key of each that must measure, under its kind.
-          mlx='{}'
-          # Whether this entry is a step of the mlx job; if so, its key goes
-          # into the mlx output under this kind when it must measure.
+          # The checks that are steps of the light job rather than entries of a
+          # matrix: the key of each that must measure, under its step's name.
+          light='{}'
+          # Whether this entry is a step of the light job; if so, its key goes
+          # into the light output under its step's name when it must measure.
           stepped() {
-            local entry=$1 kind=$2 key=$3 decision=$4
-            [ "$(jq -r '.job // ""' <<< "$entry")" = "mlx" ] || return 1
+            local entry=$1 key=$2 decision=$3 step
+            step=$(jq -r '.step // ""' <<< "$entry")
+            [ -n "$step" ] || return 1
             if [ "$decision" = "measures" ]; then
-              mlx=$(jq -c --arg kind "$kind" --arg key "$key" '. + {($kind): $key}' <<< "$mlx")
+              light=$(jq -c --arg step "$step" --arg key "$key" '. + {($step): $key}' <<< "$light")
             fi
           }
 
@@ -418,7 +453,9 @@ jobs:
             key="libraries-passed-$week-$hash"
             decision=$(decide "$key" $reads)
             row "libraries ($check)" "$decision" "$key"
-            if [ "$decision" = "measures" ]; then
+            if stepped "$entry" "$key" "$decision"; then
+              :
+            elif [ "$decision" = "measures" ]; then
               libraries=$(jq -c --argjson entry "$entry" --arg key "$key" \
                 '. + [$entry | {check, pins, run, key: $key}]' <<< "$libraries")
             fi
@@ -439,7 +476,7 @@ jobs:
             key="profile-passed-$week-$hash"
             decision=$(decide "$key" $profile_reads)
             row "$title" "$decision" "$key"
-            if stepped "$entry" profile "$key" "$decision"; then
+            if stepped "$entry" "$key" "$decision"; then
               :
             elif [ "$decision" = "measures" ]; then
               profiles=$(jq -c --argjson entry "$entry" --arg key "$key" \
@@ -462,7 +499,7 @@ jobs:
             key="properties-passed-$week-$hash"
             decision=$(decide "$key" $reads)
             row "$title" "$decision" "$key"
-            if stepped "$entry" properties "$key" "$decision"; then
+            if stepped "$entry" "$key" "$decision"; then
               :
             elif [ "$decision" = "measures" ]; then
               properties=$(jq -c --argjson entry "$entry" --arg key "$key" \
@@ -486,7 +523,7 @@ jobs:
             key="by-value-passed-$week-$hash"
             decision=$(decide "$key" $value_reads)
             row "$title" "$decision" "$key"
-            if stepped "$entry" by_value "$key" "$decision"; then
+            if stepped "$entry" "$key" "$decision"; then
               :
             elif [ "$decision" = "measures" ]; then
               by_value=$(jq -c --argjson entry "$entry" --arg key "$key" \
@@ -495,7 +532,7 @@ jobs:
             i=$((i + 1))
           done
           echo "by_value=$by_value" >> "$GITHUB_OUTPUT"
-          echo "mlx=$mlx" >> "$GITHUB_OUTPUT"
+          echo "light=$light" >> "$GITHUB_OUTPUT"
 
   libraries:
     # NumPy beside torch, JAX in both modes, array-api-strict and MLX, call
@@ -524,8 +561,9 @@ jobs:
     # traced, run weekly, in libraries-weekly.yml. The rules
     # answering for JAX and torch are held against them in the jobs below:
     # the grid in profiles, the shape property tests in properties, and
-    # Python numbers by value in by-value. MLX's are held so too, all three
-    # in the one mlx job.
+    # Python numbers by value in by-value. MLX's and array-api-strict's are
+    # held so too, in the one light job, array-api-strict's tables and
+    # element-type exceptions among them.
     needs: plan
     if: needs.plan.outputs.libraries != '[]'
     strategy:
@@ -598,8 +636,8 @@ jobs:
   properties:
     # The shape property tests of test_shape_rules.py, test_runs.py and
     # test_advanced_indexing.py with another library as the oracle, JAX in
-    # each mode and torch, each on a runner of its own (MLX's run in the mlx
-    # job, below): they ask the rules
+    # each mode and torch, each on a runner of its own (MLX's and
+    # array-api-strict's run in the light job, below): they ask the rules
     # answering for the library, its profile with the rules it holds
     # (shaperules._dialect.MEASURED), and fail where the library differs. A
     # test asking a rule not held is skipped. They draw fewer examples than
@@ -702,53 +740,57 @@ jobs:
           path: .passed
           key: ${{ matrix.key }}
 
-  mlx:
-    # The rules answering for MLX held against MLX, on the versions in
-    # tools/libraries-pinned.txt: the three checks profiles, properties and
-    # by-value make for JAX and torch, as steps of one job rather than one
-    # runner each. MLX's calls are lazy, built and never evaluated, so each
-    # check takes seconds, about 10 s for the profile on one process and 7 s
-    # each for the shape property tests, at torch's budgets, and the by-value
-    # tests over four workers, on the machine that measured MLX; the job, its
-    # install among it, takes about a minute. One runner takes one place in
-    # the queue where three would take three, for about the same minute each.
+  light:
+    # The rules answering for MLX and for array-api-strict held against each,
+    # on the versions in tools/libraries-pinned.txt: the checks profiles,
+    # properties and by-value make for JAX and torch, and for array-api-strict
+    # the two of libraries that check its tables and the exceptions of its
+    # element-type rules, as steps of one job rather than one runner each.
+    # MLX's calls are lazy, built and never evaluated, and array-api-strict is
+    # pure Python over NumPy, so each check takes seconds: about 10 s for MLX's
+    # profile on one process and 7 s each for its shape property tests, at
+    # torch's budgets, and its by-value tests over four workers, on the
+    # machine that measured MLX; array-api-strict's tables take 5 s, its
+    # profile 6 s, and its property tests and by-value tests 6 s and 4 s over
+    # four workers there. One runner takes one place in the queue where eight
+    # would take eight, for about the same minute each.
     #
-    # The plan job decides each of the three as it does the others, with the
-    # same reads and keys, and gives in its mlx output the key of each that
-    # must measure; this job runs the steps of those and is skipped when none
-    # must. Each check runs whether the one before it passed or failed, and
-    # keeps its own marker when it passes. MLX on Linux is its CPU build,
-    # mlx-cpu, pinned beside mlx.
+    # The plan job decides each check as it does the others, with the same
+    # reads and keys, and gives in its light output the key of each that must
+    # measure, under its step's name; this job runs the steps of those and is
+    # skipped when none must. Each check runs whether the one before it passed
+    # or failed, and keeps its own marker when it passes. MLX on Linux is its
+    # CPU build, mlx-cpu, pinned beside mlx.
     needs: plan
-    if: needs.plan.outputs.mlx != '{}'
-    name: MLX (profile, property tests, by-value tests)
+    if: needs.plan.outputs.light != '{}'
+    name: MLX and array-api-strict (profiles, property tests, by-value tests)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
-      - name: Install the pinned MLX and test tools beside this checkout
+      - name: Install the pinned MLX, array-api-strict and test tools beside this checkout
         id: install
         run: |
           uv venv --python 3.12 /tmp/library
-          grep -E '^(numpy|mlx|mlx-cpu|hypothesis|pytest|pytest-xdist)==' tools/libraries-pinned.txt > /tmp/pins.txt
+          grep -E '^(numpy|mlx|mlx-cpu|array-api-strict|hypothesis|pytest|pytest-xdist)==' tools/libraries-pinned.txt > /tmp/pins.txt
           uv pip install --python /tmp/library/bin/python -r /tmp/pins.txt
           uv pip install --python /tmp/library/bin/python -e .
       - name: Check MLX's profile on the comparison's grid
-        id: profile
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && fromJSON(needs.plan.outputs.mlx).profile }}
+        id: mlx_profile
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && fromJSON(needs.plan.outputs.light).mlx_profile }}
         run: |
           /tmp/library/bin/python tools/check_profile.py --library mlx
-          echo "${{ fromJSON(needs.plan.outputs.mlx).profile }}" > .passed-profile
-      - name: Keep that the profile's state passed
-        if: ${{ !cancelled() && steps.profile.outcome == 'success' }}
+          echo "${{ fromJSON(needs.plan.outputs.light).mlx_profile }}" > .passed-mlx_profile
+      - name: Keep that MLX's profile passed
+        if: ${{ !cancelled() && steps.mlx_profile.outcome == 'success' }}
         uses: actions/cache/save@v4
         with:
-          path: .passed-profile
-          key: ${{ fromJSON(needs.plan.outputs.mlx).profile }}
+          path: .passed-mlx_profile
+          key: ${{ fromJSON(needs.plan.outputs.light).mlx_profile }}
       - name: Run the shape property tests with MLX as the oracle
-        id: properties
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && fromJSON(needs.plan.outputs.mlx).properties }}
+        id: mlx_properties
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && fromJSON(needs.plan.outputs.light).mlx_properties }}
         env:
           SHAPERULES_ORACLE: mlx
           SHAPERULES_EXAMPLES: "100"
@@ -756,28 +798,96 @@ jobs:
         run: |
           /tmp/library/bin/python -m pytest -p no:cacheprovider -q -n auto --dist worksteal \
             tests/test_shape_rules.py tests/test_runs.py tests/test_advanced_indexing.py
-          echo "${{ fromJSON(needs.plan.outputs.mlx).properties }}" > .passed-properties
-      - name: Keep that the property tests' state passed
-        if: ${{ !cancelled() && steps.properties.outcome == 'success' }}
+          echo "${{ fromJSON(needs.plan.outputs.light).mlx_properties }}" > .passed-mlx_properties
+      - name: Keep that MLX's property tests passed
+        if: ${{ !cancelled() && steps.mlx_properties.outcome == 'success' }}
         uses: actions/cache/save@v4
         with:
-          path: .passed-properties
-          key: ${{ fromJSON(needs.plan.outputs.mlx).properties }}
+          path: .passed-mlx_properties
+          key: ${{ fromJSON(needs.plan.outputs.light).mlx_properties }}
       - name: Run the by-value tests with MLX as the oracle
-        id: by_value
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && fromJSON(needs.plan.outputs.mlx).by_value }}
+        id: mlx_by_value
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && fromJSON(needs.plan.outputs.light).mlx_by_value }}
         env:
           SHAPERULES_ORACLE: mlx
         run: |
           /tmp/library/bin/python -m pytest -p no:cacheprovider -q -n auto --dist loadgroup \
             tests/test_by_value.py
-          echo "${{ fromJSON(needs.plan.outputs.mlx).by_value }}" > .passed-by-value
-      - name: Keep that the by-value tests' state passed
-        if: ${{ !cancelled() && steps.by_value.outcome == 'success' }}
+          echo "${{ fromJSON(needs.plan.outputs.light).mlx_by_value }}" > .passed-mlx_by_value
+      - name: Keep that MLX's by-value tests passed
+        if: ${{ !cancelled() && steps.mlx_by_value.outcome == 'success' }}
         uses: actions/cache/save@v4
         with:
-          path: .passed-by-value
-          key: ${{ fromJSON(needs.plan.outputs.mlx).by_value }}
+          path: .passed-mlx_by_value
+          key: ${{ fromJSON(needs.plan.outputs.light).mlx_by_value }}
+      - name: Ask array-api-strict its element types again
+        id: strict_tables
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && fromJSON(needs.plan.outputs.light).strict_tables }}
+        run: |
+          /tmp/library/bin/python tools/generate_tables.py --check --library array-api-strict
+          echo "${{ fromJSON(needs.plan.outputs.light).strict_tables }}" > .passed-strict_tables
+      - name: Keep that array-api-strict's tables passed
+        if: ${{ !cancelled() && steps.strict_tables.outcome == 'success' }}
+        uses: actions/cache/save@v4
+        with:
+          path: .passed-strict_tables
+          key: ${{ fromJSON(needs.plan.outputs.light).strict_tables }}
+      - name: Check array-api-strict's exceptions of the element-type rules
+        id: strict_raises
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && fromJSON(needs.plan.outputs.light).strict_raises }}
+        run: |
+          /tmp/library/bin/python tools/check_raises.py --types-only --library array-api-strict
+          echo "${{ fromJSON(needs.plan.outputs.light).strict_raises }}" > .passed-strict_raises
+      - name: Keep that array-api-strict's element-type exceptions passed
+        if: ${{ !cancelled() && steps.strict_raises.outcome == 'success' }}
+        uses: actions/cache/save@v4
+        with:
+          path: .passed-strict_raises
+          key: ${{ fromJSON(needs.plan.outputs.light).strict_raises }}
+      - name: Check array-api-strict's profile on the comparison's grid
+        id: strict_profile
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && fromJSON(needs.plan.outputs.light).strict_profile }}
+        run: |
+          /tmp/library/bin/python tools/check_profile.py --library array-api-strict
+          echo "${{ fromJSON(needs.plan.outputs.light).strict_profile }}" > .passed-strict_profile
+      - name: Keep that array-api-strict's profile passed
+        if: ${{ !cancelled() && steps.strict_profile.outcome == 'success' }}
+        uses: actions/cache/save@v4
+        with:
+          path: .passed-strict_profile
+          key: ${{ fromJSON(needs.plan.outputs.light).strict_profile }}
+      - name: Run the shape property tests with array-api-strict as the oracle
+        id: strict_properties
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && fromJSON(needs.plan.outputs.light).strict_properties }}
+        env:
+          SHAPERULES_ORACLE: array-api-strict
+          SHAPERULES_EXAMPLES: "100"
+          SHAPERULES_RUN_EXAMPLES: "30"
+        run: |
+          /tmp/library/bin/python -m pytest -p no:cacheprovider -q -n auto --dist worksteal \
+            tests/test_shape_rules.py tests/test_runs.py tests/test_advanced_indexing.py
+          echo "${{ fromJSON(needs.plan.outputs.light).strict_properties }}" > .passed-strict_properties
+      - name: Keep that array-api-strict's property tests passed
+        if: ${{ !cancelled() && steps.strict_properties.outcome == 'success' }}
+        uses: actions/cache/save@v4
+        with:
+          path: .passed-strict_properties
+          key: ${{ fromJSON(needs.plan.outputs.light).strict_properties }}
+      - name: Run the by-value tests with array-api-strict as the oracle
+        id: strict_by_value
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && fromJSON(needs.plan.outputs.light).strict_by_value }}
+        env:
+          SHAPERULES_ORACLE: array-api-strict
+        run: |
+          /tmp/library/bin/python -m pytest -p no:cacheprovider -q -n auto --dist loadgroup \
+            tests/test_by_value.py
+          echo "${{ fromJSON(needs.plan.outputs.light).strict_by_value }}" > .passed-strict_by_value
+      - name: Keep that array-api-strict's by-value tests passed
+        if: ${{ !cancelled() && steps.strict_by_value.outcome == 'success' }}
+        uses: actions/cache/save@v4
+        with:
+          path: .passed-strict_by_value
+          key: ${{ fromJSON(needs.plan.outputs.light).strict_by_value }}
 
   wheel:
     # The wheel is pure Python with no dependencies: it must install and

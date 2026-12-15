@@ -30,6 +30,7 @@ from . import dtypes as _dtypes
 from ._context import ACTIVE, LIBRARY
 from ._gate import gate_of
 from ._libraries import NUMPY, Library
+from ._libraries.array_api_strict import ARRAY_API_STRICT
 from ._libraries.elements import Dtypes
 from ._libraries.jax import JAX32, JAX64
 from ._libraries.mlx import MLX
@@ -1004,11 +1005,42 @@ MLX_NOT_HELD: dict[str, str] = {
 }
 """Why MLX does not answer for a rule it does not hold, where there is more to say than that it is not checked."""
 
+ARRAY_API_STRICT_BUGS: dict[str, Bug] = {}
+"""The calls where array-api-strict has a bug: they answer `Unknown` under it."""
+
+ARRAY_API_STRICT_HELD: frozenset[str] = PLAIN | frozenset({
+    # Their property tests pass with array-api-strict as the oracle.
+    "arg_reduce", "broadcast", "broadcast_arrays", "broadcast_to", "clip", "concatenate", "cumulative", "diff",
+    "expand_dims", "index", "like", "matmul", "moveaxis", "outer", "reduce", "reduce_shape", "repeat", "reshape",
+    "searchsorted", "squeeze", "stack", "tensordot", "tile", "transpose", "vecdot", "where",
+    # array-api-strict's generated tables, asked of it again in CI (`tools/generate_tables.py --check`).
+    "can_cast", "product_dtype", "reduce_dtype", "result_type", "ufunc_dtype", "ufunc_dtypes", "ufunc_method_dtype",
+})
+"""The rules that answer for array-api-strict, the Array API standard and nothing more.
+
+The plain helpers, those whose property tests pass with array-api-strict
+as the oracle, and the element types. Not the rules of functions the
+standard does not have (`ARRAY_API_STRICT_NOT_HELD`), nor the four rules no
+property test checks against any library: `broadcast_pair`, `match_pair`,
+`slice_length` and `function_shape`, nor `nonzero`, which no property test
+checks against array-api-strict.
+"""
+
+ARRAY_API_STRICT_NOT_HELD: dict[str, str] = {
+    name: f"the Array API has no {name}"
+    for name in (
+        "dot", "inner", "swapaxes", "hstack", "vstack", "dstack", "column_stack", "pad", "partition", "argpartition",
+        "argwhere", "flatnonzero",
+    )
+}
+"""Why array-api-strict does not answer for a rule it does not hold: the standard has no such function."""
+
 MEASURED: dict[str, tuple[Library, Mapping[str, Bug], frozenset[str]]] = {
     "jax32": (JAX32, JAX_BUGS, JAX_HELD),
     "jax64": (JAX64, JAX_BUGS, JAX_HELD),
     "torch": (TORCH, TORCH_BUGS, TORCH_HELD),
     "mlx": (MLX, MLX_BUGS, MLX_HELD),
+    "array-api-strict": (ARRAY_API_STRICT, ARRAY_API_STRICT_BUGS, ARRAY_API_STRICT_HELD),
 }
 """Each profile, its bugs and its rules held, by the name the measurement gives the library (`tools/libraries.py`)."""
 
@@ -1071,12 +1103,31 @@ def _mlx(*, max_axes: int | None = None, max_size: int | None = None) -> Dialect
     return _mlx_limited(_limit("max_axes", max_axes), _limit("max_size", max_size))
 
 
-_PROFILES: dict[str, Callable[..., Dialect]] = {"numpy": _numpy, "jax": _jax, "torch": _torch, "mlx": _mlx}
+@functools.cache
+def _array_api_strict_limited(max_axes: int | None, max_size: int | None) -> Dialect:
+    return Dialect(
+        ARRAY_API_STRICT,
+        ARRAY_API_STRICT_HELD,
+        ARRAY_API_STRICT_BUGS,
+        why_not=ARRAY_API_STRICT_NOT_HELD,
+        max_axes=max_axes,
+        max_size=max_size,
+    )
+
+
+def _array_api_strict(*, max_axes: int | None = None, max_size: int | None = None) -> Dialect:
+    """array-api-strict's rules, at the standard's version it was measured on, 2025.12: only the limits."""
+    return _array_api_strict_limited(_limit("max_axes", max_axes), _limit("max_size", max_size))
+
+
+_PROFILES: dict[str, Callable[..., Dialect]] = {
+    "numpy": _numpy, "jax": _jax, "torch": _torch, "mlx": _mlx, "array-api-strict": _array_api_strict,
+}
 """What makes each library's `Dialect`, by name, from its settings as keywords.
 
 A library is added here once its profile and its `held` set are checked
-against it: JAX in both modes (#55), torch (#56), MLX (#244). Tests add
-their own.
+against it: JAX in both modes (#55), torch (#56), MLX (#244),
+array-api-strict (#243). Tests add their own.
 """
 
 
@@ -1095,8 +1146,10 @@ def library(name: str, **settings: Any) -> Dialect:
     default, and `x64=True` for its 64-bit mode, where JAX runs with
     `jax_enable_x64`. `"torch"` takes no setting of its own, and `"mlx"`
     none either: it answers for MLX on its CPU device, where it was
-    measured. No library need be installed: the rules read what was
-    measured of it.
+    measured. `"array-api-strict"` answers for array-api-strict, the
+    Array API standard and nothing more, at the standard's version it was
+    measured on, 2025.12, and takes no setting of its own either. No
+    library need be installed: the rules read what was measured of it.
 
     Every library takes two limits, off by default: by default a result
     past the library's limits is answered, as the rules prove it.
@@ -1105,8 +1158,8 @@ def library(name: str, **settings: Any) -> Dialect:
     than 0, as NumPy counts the elements. A rule held to them that
     answers `Known` with more is refused instead: `too-many-axes` or
     `size-too-large`, each a `ValueError` (from `index` and `stack`, too
-    many axes is an `IndexError`), named under torch, JAX and MLX as
-    `Exception`, which they were not measured for. A size that is a
+    many axes is an `IndexError`), named under torch, JAX, MLX and
+    array-api-strict as `Exception`, which they were not measured for. A size that is a
     formula is held by its least value, and an `Unknown`'s likely reading
     is not held; `repairs` returns only the repairs whose result passes.
     NumPy's own limits are `max_axes=64` and, on a 64-bit platform,
@@ -1127,12 +1180,14 @@ def library(name: str, **settings: Any) -> Dialect:
         'index-negative-step'
         >>> sr.library("mlx").index((2,), sr.Mask((2,))).refusal.kind
         'index-boolean'
+        >>> sr.library("array-api-strict").index((2, 3), (0,)).refusal.kind
+        'index-every-axis'
         >>> sr.library("numpy", max_axes=64).expand_dims((1,) * 64, 0).refusal.kind
         'too-many-axes'
 
     Args:
         name: The library, as its module is imported: `"numpy"`, `"jax"`,
-            `"torch"` or `"mlx"`.
+            `"torch"`, `"mlx"`, or `"array-api-strict"` as it is installed.
         **settings: The library's settings. Every library takes
             `max_axes` and `max_size`, each a non-negative integer or None,
             the default, for no limit. JAX has `x64` too, False by

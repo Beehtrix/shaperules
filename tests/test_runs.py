@@ -501,7 +501,8 @@ def test_the_batch_axes_of_a_multinomial() -> None:
 
 NOT_YET: list[tuple[str, Callable[[sr.Shape], Any]]] = [
     ("cumulative", lambda s: sr.cumulative(s, -1)),
-    ("squeeze", lambda s: sr.squeeze(s)),
+    # With an axis: the Array API's squeeze refuses `axis=None` whatever the shape.
+    ("squeeze", lambda s: sr.squeeze(s, 0)),
     ("reshape", lambda s: sr.reshape(s, (-1,))),
     ("reshape-to", lambda s: sr.reshape((6,), ("*B", 2))),
     ("hstack", lambda s: sr.hstack([s, s])),

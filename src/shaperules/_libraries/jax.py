@@ -96,6 +96,12 @@ INDEXING = Indexing(
     negative_doubled=False,
     booleans=None,
     default_int_key=True,
+    bool_items=None,
+    sequence_items=None,
+    every_axis=None,
+    arrays_beside_integers=None,
+    mask_alone=None,
+    slice_bounds=None,
 )
 
 
@@ -133,6 +139,7 @@ AXES = Axes(
     # An axis out of range is ValueError, an axis named twice TypeError.
     transpose_repeated_axis=RepeatedAxisOrder.RANGE_FIRST,
     squeeze_repeated_axis=RepeatedAxisOrder.REPEATED_FIRST,
+    squeeze_needs_an_axis=None,
 )
 
 JOINS = Joins(empty_1d_operand=EmptyOperand.JOINED, scalars_first=False, flat_axis=True)
@@ -147,6 +154,7 @@ PRODUCTS = Products(
     outer_vectors_only=False,
     negative_count_refused=False,
     axes_spelling=AxesSpelling.PYTHON_INT_OR_PAIR,
+    vecdot_pads=False,
 )
 
 FUNCTIONS = Functions(
@@ -166,6 +174,7 @@ FUNCTIONS = Functions(
     diff_ends_strict=False,
     broadcast_to_keeps_size=False,
     broadcast_needs_shapes=False,
+    like_shape=True,
     int_as_shape=frozenset({"tile", "reshape", "broadcast_to", "broadcast"}),
 )
 
@@ -210,6 +219,7 @@ def _jax(mode: str, exceptions: Mapping[tuple[str, str], str]) -> Library:
         functions=FUNCTIONS,
         # `jnp.result_type` makes no array of a Python int: the default integer, whatever the value.
         lone_int_by_value=False,
+        numbers_alone_promoted=True,
         # Asked of the ufuncs, not of the products.
         bool_as_array=False,
         bool_refused_with_numbers=frozenset({"ufunc_dtypes"}),

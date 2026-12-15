@@ -12,6 +12,7 @@
   <a href="https://sofeikov.github.io/shaperules/guide/jax/">JAX</a> ·
   <a href="https://sofeikov.github.io/shaperules/guide/torch/">torch</a> ·
   <a href="https://sofeikov.github.io/shaperules/guide/mlx/">MLX</a> ·
+  <a href="https://sofeikov.github.io/shaperules/guide/array-api-strict/">Array API</a> ·
   <a href="https://sofeikov.github.io/shaperules/internals/limitations/">Limitations</a>
 </p>
 
@@ -79,7 +80,7 @@ It needs Python 3.11 or later and installs nothing else. To try it with nothing 
 
 - **Type checkers and linters.** A static tool cannot run the code it reads. It asks a rule for the shape of each call and reports the ones NumPy would refuse. [numty](https://github.com/sofeikov/numty), a mypy plugin that checks NumPy shapes, takes its size algebra and its dtype promotion from shaperules.
 - **Lazy and graph layers.** A library that records calls and computes them later needs the shape and element type of each result without computing it, and must agree with NumPy exactly. It acts on the proofs and asks NumPy for the rest.
-- **Code that moves between NumPy, JAX, torch and MLX.** The four libraries disagree about element types, about what they refuse and sometimes about shapes. The same question can be put to each, with none of them installed.
+- **Code that moves between NumPy, JAX, torch and MLX.** The four libraries disagree about element types, about what they refuse and sometimes about shapes. The same question can be put to each, with none of them installed, and to array-api-strict, for code written against the Array API standard that should run on all of them.
 
 ## Three answers, two of them proofs
 
@@ -118,7 +119,7 @@ NumPy is not needed to use shaperules. It is used by the tests, where it is the 
 - **Every shape rule is held to NumPy.** [Hypothesis](https://hypothesis.readthedocs.io/) draws shapes whose sizes are formulas over a few names. The test asks the rule, then makes the real NumPy call for every assignment of the sizes 0 to 3 to those names. A `Known` answer must be NumPy's shape every time, and a `Refused` answer must be an exception of the named class every time.
 - **Three rules are decided, not sampled.** For `broadcast`, `index` with integers and slices, and `reduce`, the test also computes from each question a finite set of assignments on which agreeing with NumPy is proven to mean agreeing at every assignment. See [From tested to proven](https://sofeikov.github.io/shaperules/internals/deciding/).
 - **Element types are compared cell by cell.** Promotion is compared with `np.result_type` for every single operand, every pair, every triple of different operands, and every combination of four array types. Every cell of every ufunc table and every reduction is compared with the NumPy call it stands for, and a test generates the tables again on the NumPy under test and fails on any difference.
-- **JAX, torch and MLX are measured, not assumed.** Of the 59 rules and helpers, 53 answer for JAX, in both of its modes, 51 for torch and 45 for MLX. CI holds each of them against the library itself, and a rule a library does not hold answers `Unknown` and says why.
+- **JAX, torch, MLX and array-api-strict are measured, not assumed.** Of the 59 rules and helpers, 53 answer for JAX, in both of its modes, 51 for torch, 45 for MLX and 42 for array-api-strict. CI holds each of them against the library itself, and a rule a library does not hold answers `Unknown` and says why.
 - **Two ends of NumPy 2.** CI runs the suite on NumPy 2.1, the oldest version modelled, and on the latest, and installs the wheel into an environment with no NumPy to check that it answers there.
 - **Every example is a test.** Each example in this README and in the documentation is run by the test suite.
 - **A question over integer sizes costs about a microsecond.** `sr.broadcast((1000, 500), (500,))` takes 0.79 µs where `np.broadcast_shapes` takes 0.82 µs on the same machine, with no compiled core. A question about names takes the general path, about 8 µs for a broadcast. See [Performance](https://sofeikov.github.io/shaperules/internals/performance/).
@@ -244,6 +245,21 @@ float32 float32 int32
 
 JAX is answered for in its default 32-bit mode, and `sr.library("jax", x64=True)` answers for its 64-bit mode; MLX for its CPU device. See [JAX](https://sofeikov.github.io/shaperules/guide/jax/), [torch](https://sofeikov.github.io/shaperules/guide/torch/) and [MLX](https://sofeikov.github.io/shaperules/guide/mlx/).
 
+`sr.library("array-api-strict")` answers for array-api-strict, the [Array API standard](https://data-apis.org/array-api/latest/) and nothing more, at the standard's version 2025.12: whether a call works on every library that follows the standard, as code that supports several backends through it needs to know. It refuses what the standard leaves out, a key that names fewer axes than the array has without a `...`, an integer promoted with a float, `squeeze` with no axis:
+
+```python
+>>> strict = sr.library("array-api-strict")
+>>> strict.index((5, 3), (0,)).refusal.kind, strict.index((5, 3), (0, ...))
+('index-every-axis', Known(value=(3,)))
+>>> strict.result_type("int64", "float32").refusal.raises
+'TypeError'
+>>> strict.squeeze((1, 3)).refusal.kind
+'squeeze-no-axis'
+
+```
+
+See [array-api-strict](https://sofeikov.github.io/shaperules/guide/array-api-strict/).
+
 ### Rules found by calling the function
 
 NumPy is larger than the list of rules written by hand. `find_rule` calls a function on small shapes, fits a formula to each axis of the result, and holds the formula to the function on sizes the fit never saw. Finding needs NumPy, or whichever library the function is from. The rule it finds is data, and answering from it needs nothing:
@@ -360,6 +376,7 @@ The rules were extracted from [numty](https://github.com/sofeikov/numty), a mypy
 - [JAX](https://sofeikov.github.io/shaperules/guide/jax/): the rules answering for JAX, in its 32-bit and 64-bit modes
 - [torch](https://sofeikov.github.io/shaperules/guide/torch/): the rules answering for torch
 - [MLX](https://sofeikov.github.io/shaperules/guide/mlx/): the rules answering for MLX, on its CPU device
+- [array-api-strict](https://sofeikov.github.io/shaperules/guide/array-api-strict/): the rules answering for the Array API standard and nothing more
 - [Layouts](https://sofeikov.github.io/shaperules/guide/layouts/): strides, offsets, and whether a call copies
 - [Runs of axes](https://sofeikov.github.io/shaperules/guide/runs/): shapes with any number of leading axes
 - [Writing a client](https://sofeikov.github.io/shaperules/guide/clients/): a run-time client and a static one

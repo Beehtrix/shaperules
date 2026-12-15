@@ -779,14 +779,21 @@ PYTHON_VALUES = {"bool": True, "int": 1, "float": 1.0, "complex": 1j}
 """The Python number of each type that stands for it."""
 
 TYPES_DIRECTORY = ROOT / "src" / "shaperules" / "_libraries"
-LIBRARIES = ("numpy", "torch", "jax32", "jax64", "mlx")
+LIBRARIES = ("numpy", "torch", "jax32", "jax64", "mlx", "array-api-strict")
 """The libraries whose element types are written: JAX once per mode."""
 TITLES = {
     "numpy": "NumPy", "torch": "torch", "jax32": "JAX in its 32-bit mode", "jax64": "JAX in its 64-bit mode",
-    "mlx": "MLX",
+    "mlx": "MLX", "array-api-strict": "array-api-strict",
 }
 LEFT_FOLD = ("torch", "mlx")
 """The libraries that promote several types in the order given, rather than by kind."""
+NEEDS_AN_ARRAY = ("array-api-strict",)
+"""The libraries whose `result_type` refuses Python numbers alone, as the Array API's (`numbers_alone_promoted`)."""
+
+
+def types_file(name: str) -> Path:
+    """The generated module of a library's element types: `array-api-strict` is written `array_api_strict_types.py`."""
+    return TYPES_DIRECTORY / f"{name.replace('-', '_')}_types.py"
 
 
 def load_libraries() -> Any:
@@ -970,16 +977,21 @@ def prove(library: Any, types: dict[str, Any], kind_ordered: bool) -> dict[str, 
             pass
         expected = ask(library.result_type, *strong, *scalars)
         weak += 1
-        if not _agrees(expected, combined(dtypes, strong, scalars)) and len(wrong) < 10:
+        if not _agrees(expected, combined(dtypes, strong, scalars, library.name in NEEDS_AN_ARRAY)) and len(wrong) < 10:
             wrong.append(f"{strong} with {scalars}: the library gives {expected!r}")
     assert not wrong, f"{library.name}: the promotion of several differs from the library's\n" + "\n".join(wrong)
     return {"sets": len(promoted) * len(orders), "refused": refused, "folded": folded, "weak": weak}
 
 
-def combined(dtypes: Dtypes, strong: tuple[str, ...], scalars: tuple[object, ...]) -> str | None:
+def combined(
+    dtypes: Dtypes, strong: tuple[str, ...], scalars: tuple[object, ...], needs_an_array: bool = False
+) -> str | None:
     """What `shaperules.dtypes.result_type` does: the arrays folded, then each Python number in turn."""
     if scalars and not dtypes.numbers_promoted:
         # A library whose `result_type` takes no Python number, as MLX's, refuses it alone or beside arrays.
+        return None
+    if not strong and needs_an_array:
+        # The Array API's `result_type` needs an array or an element type beside the Python numbers.
         return None
     if not strong:
         top = max((type(value) for value in scalars), key=PYTHON_TYPES.index)
@@ -1552,7 +1564,7 @@ def main(argv: list[str] | None = None) -> int:
         written[TYPES_DIRECTORY / "numpy_types.py"] = render_types("numpy", load_libraries().numpy())
     else:
         library = load_libraries().load(options.library, eager=options.eager)
-        written = {TYPES_DIRECTORY / f"{options.library}_types.py": render_types(options.library, library)}
+        written = {types_file(options.library): render_types(options.library, library)}
         asked = getattr(library, "asked", None)
         if asked and not options.eager:
             # JAX's cells are traced and lowered (`_Jax.result`): say how many were, and how many it had to run.

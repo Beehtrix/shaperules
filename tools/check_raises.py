@@ -75,7 +75,10 @@ from shaperules import _context, _dialect, dtypes  # noqa: E402
 from shaperules._libraries import NUMPY, codes, raises  # noqa: E402
 from shaperules._raises import relabel  # noqa: E402
 
-MAPS = {"torch": raises.TORCH, "jax64": raises.JAX64, "jax32": raises.JAX32, "mlx": raises.MLX}
+MAPS = {
+    "torch": raises.TORCH, "jax64": raises.JAX64, "jax32": raises.JAX32, "mlx": raises.MLX,
+    "array-api-strict": raises.ARRAY_API_STRICT,
+}
 
 
 def resolve(name: str, error: BaseException) -> bool:
@@ -100,7 +103,20 @@ PYTHON = {"py:int": int, "py:float": float, "py:complex": complex}
 
 def types_profile(name: str) -> Any:
     """The library as the rules answer for it: its element types and its exceptions."""
-    assert generate_raises.LEFT_FOLD == generate_tables.LEFT_FOLD
+    # The tables and the map were made with these, and the runtime reads the
+    # same numbers back: a copy that drifts makes a measured cell read wrong.
+    assert generate_raises.LEFT_FOLD == generate_tables.LEFT_FOLD, (
+        "tools/generate_raises.py and tools/generate_tables.py disagree on LEFT_FOLD"
+    )
+    assert generate_raises.NEEDS_AN_ARRAY == generate_tables.NEEDS_AN_ARRAY, (
+        "tools/generate_raises.py and tools/generate_tables.py disagree on NEEDS_AN_ARRAY"
+    )
+    assert generate_raises.NUMBERS == dtypes._NUMBERS, (
+        "tools/generate_raises.py and src/shaperules/dtypes.py disagree on NUMBERS"
+    )
+    assert generate_raises.BESIDE == dtypes._BESIDE, (
+        "tools/generate_raises.py and src/shaperules/dtypes.py disagree on BESIDE"
+    )
     return generate_raises.types_profile(name, MAPS[name])
 
 

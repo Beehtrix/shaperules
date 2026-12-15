@@ -82,11 +82,11 @@ def listed_kinds() -> set[str]:
     return set(re.findall(r"^\| `([a-z0-9-]+)` \|", page, re.MULTILINE))
 
 
-@pytest.mark.parametrize("library", MAPS)
+@pytest.mark.parametrize("library", [*MAPS, "array-api-strict"])
 def test_each_entry_names_a_rule_a_kind_and_a_class(library: str) -> None:
     rules = set(sr.__all__) | _dialect.RULES | {f"reduce_shape:{name}" for name in sr.reduce_shape_names()}
     kinds = listed_kinds()
-    for (rule, kind), name in MAPS[library].items():
+    for (rule, kind), name in {**MAPS, "array-api-strict": raises.ARRAY_API_STRICT}[library].items():
         assert rule in rules, rule
         assert kind in kinds, kind
         assert name == raises.AS_MEASURED or generate.ancestry(name)[-1] == "Exception"
@@ -95,6 +95,15 @@ def test_each_entry_names_a_rule_a_kind_and_a_class(library: str) -> None:
 @pytest.mark.parametrize("library", MAPS)
 def test_no_library_raises_axis_error(library: str) -> None:
     assert "AxisError" not in MAPS[library].values()
+
+
+def test_array_api_strict_raises_numpys_axis_error() -> None:
+    # It runs NumPy underneath, and an axis out of range goes through to NumPy, which raises its own class.
+    assert raises.ARRAY_API_STRICT["concatenate", "axis-out-of-range"] == "AxisError"
+    assert raises.ARRAY_API_STRICT["index", "index-every-axis"] == "IndexError"
+    assert raises.ARRAY_API_STRICT["vecdot", "vecdot-scalar"] == "IndexError"
+    assert raises.ARRAY_API_STRICT["result_type", "numbers-alone"] == "ValueError"
+    assert raises.ARRAY_API_STRICT["result_type", "no-promotion"] == "TypeError"
 
 
 def test_the_maps_hold_what_was_measured() -> None:

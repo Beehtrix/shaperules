@@ -68,7 +68,10 @@ COMPARISON = ROOT / "tools" / "comparison.json"
 TARGET = ROOT / "src" / "shaperules" / "_libraries" / "raises.py"
 
 # The libraries mapped, as (constant in the module, key in comparison.json).
-LIBRARIES = (("TORCH", "torch"), ("JAX64", "jax64"), ("JAX32", "jax32"), ("MLX", "mlx"))
+LIBRARIES = (
+    ("TORCH", "torch"), ("JAX64", "jax64"), ("JAX32", "jax32"), ("MLX", "mlx"),
+    ("ARRAY_API_STRICT", "array-api-strict"),
+)
 
 # The classes a library raises that are neither Python's nor NumPy's, with
 # their bases as the library defines them, checked by `tools/check_raises.py`.
@@ -162,6 +165,14 @@ def type_entries(key: str) -> dict[tuple[str, str], str]:
     ))
     if promotion:
         out[("result_type", "no-promotion")] = common_base(sorted(CLASS_OF[code] for code in promotion))
+    if key in NEEDS_AN_ARRAY:
+        # Two Python numbers alone, which the pairs hold where the tables lay out a 0-d input.
+        alone = _refusing("".join(
+            cell for position, cell in enumerate(types.result_type_pairs)
+            if types.inputs[position // width] in PYTHON and types.inputs[position % width] in PYTHON
+        ))
+        if alone:
+            out[("result_type", "numbers-alone")] = common_base(sorted(CLASS_OF[code] for code in alone))
     for rule, names in TABLE_RULES.items():
         rows = [row for name in names for row in getattr(types, name).values()]
         if any(_refusing(row[1] if isinstance(row, tuple) else row) for row in rows):
@@ -180,6 +191,8 @@ def as_operand(key: str) -> Any:
 
 LEFT_FOLD = ("torch", "mlx")
 """The libraries that promote several types in the order given, as `tools/generate_tables.py` lists them."""
+NEEDS_AN_ARRAY = ("array-api-strict",)
+"""The libraries whose `result_type` refuses Python numbers alone, as `tools/generate_tables.py` lists them."""
 PYTHON = {"py:int": int, "py:float": float, "py:complex": complex}
 # The Python numbers by value: each one's table in a library's types, and the value that stands for
 # another number beside the one probed, as the generator asked it.
