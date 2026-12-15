@@ -422,13 +422,14 @@ class Indexing:
     keeps its own type, and a slice's bounds are read as they are.
     """
     bool_items: Refusal | None
-    """The refusal of a Python or NumPy bool anywhere in the key, or None where it is a mask with no axes.
+    """The refusal of a Python bool anywhere in the key, or None where it is a mask with no axes.
 
     The Array API takes no bool as an index: array-api-strict refuses
     `a()[True]` and `x[None, False]` with `IndexError`, while a bool array
-    with no axes, `Mask(())`, is a mask as in NumPy. Read with
-    `sequence_items`, item by item in the order written, before the rest
-    of the key.
+    with no axes, `Mask(())`, is a mask as in NumPy. A NumPy bool is not
+    this field's: the facade refuses it as an item that is not an index
+    before a rule reads the key. Read with `sequence_items`, item by item
+    in the order written, before the rest of the key.
     """
     sequence_items: Refusal | None
     """The refusal of a list, a tuple or a range anywhere in the key, or None where each is an index array.
@@ -1127,7 +1128,7 @@ class Library:
     NumPy gives their default type, `result_type(1, 2.0)` `float64`. The
     Array API's `result_type` needs an array or an element type among its
     operands: array-api-strict raises `ValueError`, refused as
-    `no-promotion`. A library whose `result_type` takes no Python number
+    `numbers-alone`. A library whose `result_type` takes no Python number
     at all, as MLX's, refuses them before this is read.
     """
     bool_as_array: bool

@@ -154,7 +154,7 @@ False
 
 ```
 
-**Python numbers.** A Python number beside an array takes the array's type: a Python int one that fits it, and a Python float or complex an array of floats only. `result_type` needs an array or a type among its operands: Python numbers alone are refused, `numbers-alone`. A shift by a negative Python int is refused, `ValueError`, before anything else is read.
+**Python numbers.** A Python number beside an array takes the array's type: a Python int one that fits it, and a Python float or complex an array of floats only. A ufunc takes no more than one: two Python numbers are refused, `TypeError`, as `no-loop`. `result_type` needs an array or a type among its operands: Python numbers alone are refused, `numbers-alone`. A shift by a negative Python int is refused, `ValueError`, before anything else is read.
 
 ```python
 >>> strict.result_type("int8", 1)
