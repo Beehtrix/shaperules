@@ -24,6 +24,7 @@ from importlib.metadata import version as _installed_version
 
 from . import cases, dims, dtypes, facts, forms, functions, layout
 from ._dialect import Dialect, library
+from .adapters import Adapter, AdapterOp, AdapterStep, synthesize_adapter
 from .axes import (
     arg_reduce,
     cumulative,
@@ -75,6 +76,7 @@ from .elementwise import broadcast, broadcast_arrays, broadcast_pair, broadcast_
 from .facts import Facts
 from .forms import Floor, Form, PolyForm
 from .functions import FoundRule, argpartition, diff, function_shape, like, pad, partition, repeat, searchsorted, tile
+from .graph import GraphRepair, StepEdit, repair_graph
 from .indexing import IntArray, Mask, argwhere, flatnonzero, index, nonzero, slice_length
 from .layout import Layout
 from .matching import Bindings, match_shapes
@@ -102,6 +104,11 @@ __all__ = [
     "DTYPES",
     "AnyDim",
     "Bindings",
+    "Adapter",
+    "AdapterOp",
+    "AdapterStep",
+    "GraphRepair",
+    "StepEdit",
     "Dim",
     "DimLike",
     "Floor",
@@ -170,6 +177,7 @@ __all__ = [
     "reduce_shape_names",
     "reduce_dtype",
     "repairs",
+    "repair_graph",
     "requires",
     "reshape",
     "result_type",
@@ -178,6 +186,7 @@ __all__ = [
     "squeeze",
     "stack",
     "substitute",
+    "synthesize_adapter",
     "substitute_shape",
     "swapaxes",
     "sym",

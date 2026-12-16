@@ -292,8 +292,9 @@ def test_every_rule_with_an_integer_argument_has_slots() -> None:
         "argwhere", "as_shape", "broadcast_arrays", "broadcast_pair", "can_cast", "clip", "column_stack", "dim",
         "dot", "dstack", "flatnonzero", "fmt", "fmt_shape", "fresh", "function_shape", "hstack", "inner",
         "is_known", "library", "match_pair", "match_shapes", "matmul", "nonzero", "outer", "parse", "product_dtype",
-        "reduce_dtype", "reduce_shape", "reduce_shape_names", "repairs", "requires", "result_type", "searchsorted",
-        "shape", "slice_length", "substitute", "substitute_shape", "sym", "ufunc_dtype", "ufunc_dtypes", "vstack",
+        "reduce_dtype", "reduce_shape", "reduce_shape_names", "repairs", "repair_graph", "requires", "result_type",
+        "searchsorted", "shape", "slice_length", "substitute", "substitute_shape", "sym", "synthesize_adapter",
+        "ufunc_dtype", "ufunc_dtypes", "vstack",
         "where",
     }
     rules = {name for name in sr.__all__ if inspect.isfunction(getattr(sr, name))}

@@ -147,6 +147,8 @@ nav:
           - array-api-strict: guide/array-api-strict.md
       - Beyond one answer:
           - Repairs: guide/repairs.md
+          - Graph repairs: guide/graph-repairs.md
+          - Tensor adapters: guide/adapters.md
           - Preconditions: guide/requires.md
           - Matching shapes: guide/matching.md
           - Found rules: guide/found-rules.md
@@ -167,6 +169,7 @@ nav:
           - Runs of axes: internals/runs.md
           - Cases: internals/cases.md
           - Preconditions of a chain: internals/requires.md
+          - Graph repairs and adapters: internals/graph-repairs-and-adapters.md
           - Other libraries: internals/other-libraries-design.md
           - Python ints by value: internals/int-values-design.md
           - Operators and 0-d operands: internals/operators-design.md

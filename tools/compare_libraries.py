@@ -1332,6 +1332,7 @@ NEUTRAL = frozenset({
     "ShapeRefused", "ShapeUnknown", "Case", "Cases", "cases", "Condition", "Split", "as_shape", "dim", "dims",
     "facts", "fmt", "fmt_shape", "forms", "fresh", "is_known", "parse", "shape", "substitute", "substitute_shape",
     "sym", "IntArray", "Mask", "UnsupportedArgument",
+    "Adapter", "AdapterOp", "AdapterStep", "GraphRepair", "StepEdit", "repair_graph", "synthesize_adapter",
 })
 
 

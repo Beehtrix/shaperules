@@ -100,6 +100,22 @@ Described in [Repairs](../guide/repairs.md).
 
 ::: shaperules.repairs
 
+## Graph repairs
+
+Module `shaperules.graph`. At the top level: `repair_graph`, `GraphRepair`, `StepEdit`. The graph is a `Chain` from `shaperules.chains`.
+
+Described in [Graph repairs](../guide/graph-repairs.md).
+
+::: shaperules.graph
+
+## Tensor adapters
+
+Module `shaperules.adapters`. At the top level: `synthesize_adapter`, `Adapter`, `AdapterStep`.
+
+Described in [Tensor adapters](../guide/adapters.md).
+
+::: shaperules.adapters
+
 ## Preconditions of a chain
 
 Module `shaperules.chains`. At the top level: `requires`. The types `Chain`, `Step`, `Ref`, `Precondition`, `Path`, `Open` and `GuardParts` are imported from `shaperules.chains`.

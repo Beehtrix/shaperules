@@ -64,6 +64,52 @@ The second answer is the one a test would have missed. `reshape(batch, -1)` of `
 
 </details>
 
+## A wrong shape that is not where it looks
+
+The shape a function returns can be wrong because of a mistake several calls earlier. Here a reduction drops an axis it should have kept: every call still runs, but the broadcast silently keeps one axis fewer and the final reduction returns `(B, H, 1)` instead of `(B, H, T, 1)`. `sr.repair_graph` walks the same `Chain` that shape annotation builds and finds the causal edit upstream:
+
+```python
+>>> from shaperules.chains import Chain, Ref, Step
+>>> chain = Chain(
+...     inputs={"x": ("B", "H", "T", "D"), "bias": ("T",)},
+...     steps=[
+...         Step("reduce", Ref("x"), axis=-1, keepdims=False),
+...         Step("broadcast", Ref(0), Ref("bias")),
+...         Step("reduce", Ref(1), axis=-1, keepdims=True),
+...     ],
+... )
+>>> found = sr.repair_graph(chain, expect=("B", "H", "T", 1))
+>>> print(found[0])
+node 0 (reduce): keepdims False -> True
+>>> [sr.fmt_shape(found[0].shapes[i]) for i in range(3)]
+['(B, H, T, 1)', '(B, H, T, T)', '(B, H, T, 1)']
+
+```
+
+The repair is proven forward through every node, carries the edited chain and each node's shape, and ranks upstream causes ahead of local band-aids. See [Graph repairs](https://sofeikov.github.io/shaperules/guide/graph-repairs/).
+
+## From a shape contract to a view pipeline
+
+Given only symbolic shapes, `sr.synthesize_adapter` emits the shortest proven NumPy view pipeline, and `layout` tells whether a reshape keeps the buffer or copies:
+
+```python
+>>> adapter = sr.synthesize_adapter(("B", "H", "T", "D"), expect=("B", "T", "H", "D"))[0]
+>>> print(adapter)
+np.swapaxes(x, 1, 2)
+>>> adapter.view
+Known(value=True)
+>>> regroup = sr.synthesize_adapter(("B", "H", "T", "D"), expect=("B", "T", "H*D"))[0]
+>>> print(regroup)
+np.swapaxes(x, 1, 2); np.reshape(x, (B, T, D*H))
+>>> regroup.zero_copy is None  # guarded: the reshape copies at generic sizes
+True
+>>> regroup.guard.holds({"B": 2, "H": 3, "T": 4, "D": 5})
+False
+
+```
+
+See [Tensor adapters](https://sofeikov.github.io/shaperules/guide/adapters/).
+
 ## Install
 
 ```sh
