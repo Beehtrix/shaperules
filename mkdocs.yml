@@ -171,6 +171,7 @@ nav:
           - Python ints by value: internals/int-values-design.md
           - Operators and 0-d operands: internals/operators-design.md
           - Supported arguments: internals/supported-arguments-design.md
+          - Algebraic graph repair and adapters: internals/graph-repair-design.md
       - The project:
           - Limitations and roadmap: internals/limitations.md
           - Development: contributing.md
