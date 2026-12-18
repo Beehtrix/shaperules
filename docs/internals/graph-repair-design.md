@@ -20,6 +20,8 @@ Reasoning under $F$ treats equivalent expressions as the same size (the quotient
 
 $$\operatorname{vol}(S) = \prod_{i=0}^{r-1} d_i \in \mathcal{D}, \qquad \operatorname{vol}(()) = 1.$$
 
+Here `()` is a 0-d scalar that holds 1 element, not an empty array. An empty array has a `0` axis, such as `(0,)` or `(0, 3)`, and has volume `0`. Defining $\operatorname{vol}(()) = 1$ keeps volume multiplicative ($\operatorname{vol}(S_1 \mathbin{\Vert} S_2) = \operatorname{vol}(S_1) \cdot \operatorname{vol}(S_2)$) and ensures `reshape`, `squeeze`, and `expand_dims` between `(1,)` and `()` conserve element count.
+
 **Strided layouts as affine coordinate maps.** A `Layout` $L = (S, \sigma, o)$ of rank $r$ pairs $S = (d_0, \dots, d_{r-1})$ with signed strides $\sigma = (\sigma_0, \dots, \sigma_{r-1}) \in \mathcal{Z}^r$ (polynomials with possibly negative coefficients) and offset $o \in \mathcal{Z}$. It maps each index tuple $x \in \mathcal{B}(S) = \prod_{i=0}^{r-1} \{0, \dots, d_i - 1\}$ to a buffer offset:
 
 $$\phi_L(x_0, \dots, x_{r-1}) = o + \sum_{i=0}^{r-1} x_i \sigma_i.$$
@@ -32,7 +34,7 @@ As recorded in [Layouts](layouts.md), a layout claims only the addresses $\phi_L
 
 ## 2. Part I: Strided layout morphism algebra (`synthesize_adapter`)
 
-Synthesizing a view pipeline from source layout $L_{\text{src}} = (S, \sigma, o)$ to target shape $T = (t_0, \dots, t_{q-1})$ under facts $F$ factors a coordinate-preserving map $L_{\text{src}} \to L_{\text{tgt}}$ over canonical view ops. The algebra models general **strided row-major (C-order) memory layouts**—the shared memory model of NumPy, PyTorch, MLX, and CuTe—independently of any single runtime's API syntax.
+An **adapter** sits between a **producer** (an existing tensor or upstream op whose output has shape and layout $L_{\text{src}} = (S, \sigma, o)$) and a **consumer** (a downstream op or interface that expects shape $T = (t_0, \dots, t_{q-1})$). It bridges that shape mismatch with value-preserving view ops, without changing elements and ideally without copying the buffer. Synthesizing an adapter under facts $F$ factors a coordinate-preserving map $L_{\text{src}} \to L_{\text{tgt}}$ over canonical view ops. The algebra models general **strided row-major (C-order) memory layouts** (as used by NumPy, PyTorch, and MLX), independently of any single runtime's API syntax.
 
 ### 2.1 View primitives as coordinate-map morphisms
 
@@ -94,15 +96,24 @@ To build the Three-Phase Factorization, we compute a **common multiplicative ref
 **Tier 1 — Semantic (axis-respecting) refinement:** Keeps source-axis correspondence intact:
 
 1. **Normalize under $F$:** Substitute equalities from $F$ that bind one name to another or to a constant or monomial, and drop axes with $d_i \equiv_F 1$ from $S$ (giving $S'$) and $t_j \equiv_F 1$ from $T$ (giving $T'$).
-2. **Factor modes into symbolic atoms:** Write each $d \in S'$ and $t \in T'$ as `(integer_content, symbolic_factors)`:
-   - For a monomial $c \prod_k x_k^{e_k}$, the symbolic factors are $x_k$ with multiplicity $e_k$ and integer content $c \ge 1$.
-   - For a general `PolyForm` $p$ (such as $k(a + b)$), pull out its monomial GCD $g$ so $p = g \cdot \tilde{p}$, and check cross-axis divisibility between primitive factors $\tilde{p}$ via `forms.exact_div`.
-3. **Integer-content refinement:** Only when integer contents do not already match 1-to-1 across matching symbolic factors, refine integer contents by pairwise $\gcd$ (for example, matching `(6)` against `(2, 3)`, or `(4, 3)` against `(2, 6)` inside a coalesced block).
+2. **Factor modes into `PolyForm` atoms:** Treat plain integers as constant `PolyForm`s (no separate integer branch is needed). Apply one uniform content-primitive factorization to every mode $p \in S' \cup T'$:
+
+   $$p = c \cdot \left(\prod_k x_k^{e_k}\right) \cdot \tilde{p},$$
+
+   where $c \in \mathbb{Z}_{\ge 1}$ is the GCD of all coefficients (integer content), $\prod_k x_k^{e_k}$ is the monomial content, and $\tilde{p}$ is the primitive polynomial residual ($\tilde{p} = 1$ for plain integers and monomials). Check cross-axis divisibility between distinct primitive residuals $\tilde{p}$ via `forms.exact_div`.
+
+3. **Integer-content refinement:** Only when integer contents $c$ do not match 1-to-1 across matching symbolic factors, refine them by pairwise $\gcd$ (for example, matching `(6)` against `(2, 3)`, or `(4, 3)` against `(2, 6)` inside a coalesced block). Keeping $c$ intact first avoids needlessly splitting coarse sizes like `6` in `(6, n) -> (n, 6)`.
 4. **Partition atoms into target axes:** Each $t_j \in T'$ claims a disjoint subset $G_j \subseteq \mathcal{A}$ whose product equals $t_j$ under $F$:
    - **Sub-tier 1a (Uncoalesced refinement):** $\mathcal{A}$ refines the original source axes $S'$ directly. This handles `(B, T, H*D) -> (B, H, T, D)` and `(B, H, T, D) -> (B, T, H*D)`.
    - **Sub-tier 1b (Block-coalesced refinement):** $\mathcal{A}$ refines the coalesced super-modes $L_{\text{src}}^{\text{coal}}$. This handles contiguous block re-factoring such as `(B, 4, 3, T) -> (B, 2, T, 6)`.
 
 **Tier 2 — Opaque flat-reshape fallback:** When $\operatorname{vol}(S) \equiv_F \operatorname{vol}(T)$ holds globally (or $T$ uses `-1`) and no Tier 1 refinement fits—or as a lower-ranked option—emit `reshape(T)` directly and check it via `layout.reshape` and `requires(..., no_copy=True)`.
+
+**Scope of volume-conserving size changes.** Three cases arise when sizes change while $\operatorname{vol}(S) = \operatorname{vol}(T)$:
+
+- Dropping and re-adding a size-$1$ axis (such as `(B, 1, D) -> (B, D, 1)`) conserves every element and is handled cleanly by Phases 1 and 3.
+- Equal-volume view reshapes—concrete `(3, 2) -> (2, 3)` (Tier 1a `swapaxes` ranked ahead of Tier 2 `reshape`), polynomial identities `(n*n - 1,) -> (n - 1, n + 1)` (factored via `forms.exact_div`, with the forward proof enforcing `n >= 1`), or empty shapes `(0, 5) -> (0, 6)` (Tier 2 zero-copy)—all satisfy the view model.
+- Non-view pairs that discard and re-add elements (such as `diff` then `pad` taking `n -> n - 1 -> n`, or `reduce` then `broadcast_to`) alter data values. They are outside `synthesize_adapter` and are handled by `repair_graph` using each op's backward adjoint.
 
 Separating Tier 1 from Tier 2 is critical. On `(B, T, H*D) -> (B, H, T, D)`, a bare `reshape((B, H, T, D))` is both shorter (1 step vs. 2 steps) and unconditionally zero-copy, yet it **scrambles the axes** `T` and `H`. Ranking Tier 1a before Tier 1b before Tier 2 ensures `reshape((B, T, H, D)); swapaxes(1, 2)` always comes first.
 
@@ -147,6 +158,15 @@ where `view_class` is `0` (`Known(True)`), `1` (`Unknown` guarded), `2` (`Known(
 Whole-DAG shape repair runs **bidirectional abstract interpretation**. A forward pass computes proven shapes on valid prefixes and unaffected branches. A backward pass propagates **shape demands** (weakest shape preconditions) from the sink and failing nodes across a meet-semilattice $(\mathcal{L}, \sqsubseteq, \sqcap, \top, \bot)$, so local algebraic solvers can repair any node or edge in the DAG.
 
 ### 3.1 The shape-demand meet-semilattice $(\mathcal{L}, \sqsubseteq, \sqcap, \top, \bot)$
+
+A **bounded meet-semilattice** $(\mathcal{L}, \sqsubseteq, \sqcap, \top, \bot)$ is a partially ordered set of abstract constraints where every pair of constraints has a unique combined constraint (their greatest lower bound):
+
+- **Order ($\sqsubseteq$):** $A \sqsubseteq B$ means $A$ is at least as strict as $B$, so every shape allowed by $A$ is allowed by $B$ ($\gamma(A) \subseteq \gamma(B)$).
+- **Meet ($\sqcap$):** $A \sqcap B$ is the combined constraint ("both $A$ and $B$ hold"); it is commutative, associative, and idempotent.
+- **Top ($\top$):** The weakest element (no constraint; $\gamma(\top)$ contains every shape, and $A \sqcap \top = A$).
+- **Bottom ($\bot$):** The contradiction element (no shape satisfies it; $\gamma(\bot) = \emptyset$, and $A \sqcap \bot = \bot$).
+
+*Example:* $\operatorname{Exact}(8) \sqsubseteq \operatorname{Bcast}(8) \sqsubseteq \top_{\text{slot}}$, $\operatorname{Bcast}(8) \sqcap \operatorname{AtLeast}(2) = \operatorname{Exact}(8)$, and $\operatorname{Exact}(8) \sqcap \operatorname{Exact}(4) = \bot_{\text{slot}}$.
 
 **Axis-slot semilattice $\mathcal{S}$.** An axis constraint is an element of $\mathcal{S} = \{\bot_{\text{slot}}, \operatorname{Exact}(d), \operatorname{Bcast}(d), \operatorname{AtLeast}(k), \top_{\text{slot}}\}$ ($d \in \mathcal{D}$, $k \in \mathbb{Z}_{\ge 1}$), with concretization $\gamma_{\text{slot}} : \mathcal{S} \to \mathcal{P}(\mathcal{D})$:
 
@@ -353,6 +373,13 @@ When symbolic dims are distinct, both algorithms run in low-degree polynomial ti
 | Forward + backward lattice pass | $O(\lvert V \rvert \cdot r_{\max})$ | $O(\lvert V \rvert \cdot r_{\max})$ | Single linear pass per state |
 | Local solver (permutation / subsequence) | $O(r^2)$ | Exponential if all axes identical | `max_local_solutions = 32` per node |
 | Multi-edit search | $O((b \cdot \lvert V \rvert)^k)$ for $k = \text{max\_edits}$ | Controlled by demand pruning ($\bot$) | `max_edits` (default `1`), `max_states = 512` |
+
+**End-to-end complexity.** For a generic DAG $G = (I, V, E)$ with $n = \lvert V \rvert$ steps, $\lvert E \rvert$ edges, max rank $r$, and edit budget $k = \text{max\_edits}$:
+
+- **`repair_graph` ($k = 1$), typical case (distinct dims, no self-interfering diamonds):** One forward pass $O(n r)$, one reverse pass $O((n + \lvert E \rvert) r)$, $O(r^2)$ local solving per node, and $O(M n r)$ forward checks for the $M$ surviving candidates (typically $M = O(1)$), giving $O(n r^2 + M n r)$ end-to-end (at most $O(n^2 r)$ when each node yields $O(1)$ candidates).
+- **`repair_graph` ($k = 1$), worst case (identical dims such as `(n, ..., n)` and self-interfering diamonds):** Uncapped search is exponential in $r$ ($r!$ matchings). With deterministic caps (`max_local_solutions = L`, `max_candidates = C`), runtime is strictly polynomial at $O((L + C) \cdot n (n + \lvert E \rvert) r)$, or $O((L + C) n^2 r)$ for bounded-arity ops.
+- **`repair_graph` ($k > 1$), end-to-end:** Uncapped search is $O((b n)^k)$ for branching factor $b$. Capped at `max_states = S`, runtime is bounded by $O(S (n + \lvert E \rvert + L n) r)$.
+- **`synthesize_adapter`, end-to-end:** For distinct dims and $m$ atoms, runtime is $O(r \cdot \text{terms} + m^2)$. Uncapped worst case is $O(m!)$. With `max_refinements = R` and `max_candidates = C`, runtime is bounded by $O(R m^2 + C r)$, plus `requires` guard cost only when a reshape is `Unknown` (capped by `requires`'s `max_paths`).
 
 All caps stop deterministically in canonical order.
 
