@@ -14,6 +14,8 @@ $$a \equiv_F b \iff \forall \mathbf{v} \in \Omega_F,\; a(\mathbf{v}) = b(\mathbf
 
 Reasoning under $F$ treats equivalent expressions as the same size (the quotient $\mathcal{D}/{\equiv_F}$). Likewise, exact divisibility under $F$ is $b \mid_F a$, meaning $a(\mathbf{v})$ is a multiple of $b(\mathbf{v})$ on all of $\Omega_F$. In code, `dims.equal(a, b, F)` and `dims.exact_div` are **sound** decision procedures for $\equiv_F$ and $\mid_F$: a `True` or non-`None` result proves the relation on all of $\Omega_F$, while `False` or `None` means "not proven". We also use the sound predicates $\text{at\_least}_F(d, k)$, $\text{at\_most}_F(d, k)$, $\text{can\_be}_F(d, k)$, and $\text{never\_negative}_F(d - d')$ from `shaperules.dims` and `shaperules.facts`.
 
+*Example:* With `Facts().equal("c", "2*h").at_least("h", 1)`, every assignment in $\Omega_F$ has `c == 2*h >= 2`, so `c` $\equiv_F$ `2*h`, `h` $\mid_F$ `c`, and $\text{at\_least}_F(\text{c}, 2)$ holds.
+
 **Shapes and volumes.** A ranked symbolic shape of rank $r \ge 0$ is a tuple $S = (d_0, \dots, d_{r-1}) \in \mathcal{D}^r$. Its element count (volume) is the commutative product:
 
 $$\operatorname{vol}(S) = \prod_{i=0}^{r-1} d_i \in \mathcal{D}, \qquad \operatorname{vol}(()) = 1.$$
@@ -43,6 +45,8 @@ Each canonical operation in `AdapterOp = {transpose, swapaxes, moveaxis, squeeze
 
 $$C(u, v) \;\equiv\; (\sigma_u = d_v \sigma_v) \;\lor\; (d_u \le 1) \;\lor\; (d_v \le 1) \;\lor\; \bigvee_{k=0}^{r-1} (d_k = 0).$$
 
+*Example:* A C-order matrix `Layout((m, n), (n, 1))` satisfies $\sigma_0 = d_1 \sigma_1$ ($n = n \cdot 1$) and merges to `(m*n,)` zero-copy; its transpose `Layout((m, n), (1, m))` has $1 \neq n \cdot m$, so merging copies unless $m \le 1$ or $n \le 1$.
+
 When `broadcast_to` is enabled (Section 7, Decision 4), a fifth primitive **broadcast** replaces $(1, *)$ with $(d, 0)$, which is also zero-copy under strided layouts.
 
 ### 2.2 Coalescence normal form and the coalescence digraph
@@ -58,6 +62,8 @@ $$(u \to v) \in E_{\text{coal}}^{+} \iff \tau_u \equiv_F a_v \tau_v,$$
 $$(u \to v) \in E_{\text{coal}}^{?} \iff (u \to v) \notin E_{\text{coal}}^{+} \;\land\; \neg \text{proven\_false}_F\big((\tau_u = a_v \tau_v) \lor (a_u \le 1) \lor (a_v \le 1)\big).$$
 
 Each conditional edge $(u \to v) \in E_{\text{coal}}^{?}$ carries the local guard $\kappa(u, v) \equiv (\tau_u = a_v \tau_v) \lor (a_u \le 1) \lor (a_v \le 1)$. When $\tau_u$ and $a_v \tau_v$ are proven unequal and $\text{at\_least}_F(a_u, 2) \land \text{at\_least}_F(a_v, 2)$, no edge $u \to v$ exists: merging $u$ before $v$ copies on non-empty tensors.
+
+*Example:* For `Layout((B, D, H), (D*H, 1, D))`, $\tau_H = D = D \cdot \tau_D$ creates a proven edge $(H \to D) \in E_{\text{coal}}^{+}$, while $(D \to H)$ is only in $E_{\text{coal}}^{?}$ (when $D \le 1$ or $H \le 1$), so `(H, D)` is the unique unconditional zero-copy merge order.
 
 **Lemma (Zero-copy merge characterization).** *Suppose target axis $t_j = \prod_{p=1}^{\ell} a_{k_p}$ merges atomic modes $(k_1, \dots, k_\ell)$ in that order, with no shape dimension proven $0$. Then the merge is:*
 
@@ -78,6 +84,8 @@ $$L_{\text{src}} \xrightarrow{\;\text{Phase 1: Drop 1s + Split into atoms }\math
 1. **Unit axes commute out:** Deleting a size-$1$ mode (`squeeze`) commutes left past splits, permutations, and merges; inserting a size-$1$ mode (`expand_dims`) commutes right past permutations and merges.
 2. **Splits commute left past permutations:** Permuting by $\pi$ and splitting axis $j$ into $(a, b)$ produces the same modes $((a, b\sigma_{\pi(j)}), (b, \sigma_{\pi(j)}))$ as splitting axis $\pi(j)$ first and applying the lifted permutation $\tilde{\pi}$.
 3. **Common refinement eliminates intermediate merges:** If an intermediate `reshape` merges modes $(u, v)$ and a later `reshape` splits the product across another boundary, splitting both to their common factors before permuting either removes a false copy (when $(u, v)$ did not coalesce) or preserves the exact stride relation (when $\sigma_u = d_v \sigma_v$). $\square$
+
+*Example:* For `(B*H, T, D) -> (B, T, H*D)`, Phase 1 splits `B*H` into `(B, H)`, Phase 2 swaps axes `1` and `2` to `(B, T, H, D)`, and Phase 3 merges `(H, D)` into `H*D`.
 
 ### 2.4 Common multiplicative refinement over `PolyForm` and `Facts`
 
@@ -172,9 +180,13 @@ The slot meet $s_1 \sqcap_{\text{slot}} s_2$ is commutative, associative, and id
 2. **Volume meet $\nu_1 \sqcap \nu_2$:** $\operatorname{Numel}(N_1) \sqcap \operatorname{Numel}(N_2) = \bot$ if $\text{unequal}_F(N_1, N_2)$, else $\operatorname{Numel}(N_1)$.
 3. **Cross-tightening ($\text{Fixed} \leftrightarrow \text{Numel}$):** If $P = \operatorname{Fixed}(s_0, \dots, s_{r-1})$ has $r - 1$ axes set to $\operatorname{Exact}(d_i)$ ($d_i \not\equiv_F 0$) and one open axis $s_j \in \{\top_{\text{slot}}, \operatorname{AtLeast}(k)\}$, and $\nu = \operatorname{Numel}(N)$ has quotient $q = N /_F \prod_{i \neq j} d_i$ from `dims.exact_div`, update $s_j \leftarrow s_j \sqcap_{\text{slot}} \operatorname{Exact}(q)$. If all $r$ axes are $\operatorname{Exact}(d_i)$, check $\prod_i d_i$ against $\nu$ and return $\bot$ if unequal.
 
+*Example:* Meeting $\operatorname{Fixed}(\operatorname{Exact}(B), \top_{\text{slot}}) \sqcap \operatorname{Suffix}(\operatorname{Bcast}(T))$ gives $\operatorname{Fixed}(\operatorname{Exact}(B), \operatorname{Bcast}(T))$; meeting $\operatorname{Fixed}(\operatorname{Exact}(B), \top_{\text{slot}}) \sqcap (\top_{\text{rank}}, \operatorname{Numel}(B \cdot D))$ cross-tightens the open axis to $\operatorname{Exact}(D)$.
+
 **Galois soundness invariant.** For every rule $f$, the backward adjoint $\overleftarrow{f}_j$ on operand $j$ must be a **sound over-approximation**:
 
 $$\forall S_1, \dots, S_m, \forall \theta \in \Theta_f:\quad \vec{f}(S_1, \dots, S_m; \theta) = \text{Known}(R) \land R \in \gamma(D_{\text{out}}) \implies S_j \in \gamma\big(\overleftarrow{f}_j(D_{\text{out}}, S_{\neq j}; \theta)\big).$$
+
+*Example:* For `reshape(x, (B, D))` under $D_{\text{out}} = \operatorname{Fixed}(\operatorname{Exact}(B), \operatorname{Exact}(D))$, the adjoint returns $(\top_{\text{rank}}, \operatorname{Numel}(B \cdot D))$, which accepts `(B*D,)`, `(B, D)`, and `(D, B)` so no valid upstream shape is dropped.
 
 Backward propagation uses two modes:
 
