@@ -154,7 +154,7 @@ True
 
 ```
 
-It catches paths a hand-written check misses — above, when `h == 1` the bias stretches over `h`, so `max` needs `g >= 1` rather than `h >= 1`. It reduces symbolic common factors in `reshape(..., -1)`, tracks memory layouts with `no_copy=True` to guarantee no `reshape` or `ravel` copies under NumPy, and runs under `sr.library("jax").requires` and `sr.library("torch").requires` with each library's own semantics:
+It catches paths a hand-written check misses — above, when `h == 1` the bias stretches over `h`, so `max` needs `g >= 1` rather than `h >= 1`. It reduces symbolic common factors in `reshape(..., -1)`, tracks memory layouts with `no_copy=True` to guarantee no `reshape` or `ravel` copies under NumPy, and runs under `sr.library(...).requires` with each library's own semantics:
 
 ```python
 >>> attn = Chain(
@@ -191,6 +191,26 @@ When a call is refused or in doubt, `repairs` finds the small edits of its opera
 ```
 
 A caller that knows the shape it wants passes it as `expect` and gets only the repairs with that result. See [Repairs](https://sofeikov.github.io/shaperules/guide/repairs/).
+
+### Matching shapes
+
+The rules work forward from symbolic shapes. `match_shapes` works the other way: given patterns and concrete array shapes, it binds every name and run, solves single-name linear formulas such as `2*c`, and names the conflicting axis when they do not fit.
+
+```python
+>>> sr.match_shapes(
+...     {"x": ("*B", "2*c"), "w": ("c", "out")},
+...     {"x": (4, 8, 6), "w": (3, 16)},
+... )
+Known(value=Bindings(dims={'c': 3, 'out': 16}, runs={'B': (4, 8)}))
+>>> print(sr.match_shapes(
+...     {"x": ("*B", "2*c"), "w": ("c", "out")},
+...     {"x": (4, 8, 5), "w": (3, 16)},
+... ).refusal)
+x axis 2: 5 is not 2*c for any size c: c would be 5/2
+
+```
+
+See [Matching shapes](https://sofeikov.github.io/shaperules/guide/matching/).
 
 ### Facts about names
 
@@ -347,7 +367,7 @@ Each rule takes shapes or element types and answers with a shape, a size or an e
 | Indexing | `index`, `slice_length`, `IntArray`, `Mask`, `nonzero`, `flatnonzero`, `argwhere` | `a[key]` where the key holds integers, slices, `None`, `...`, index arrays, boolean masks, lists and bools; `np.nonzero`, `np.flatnonzero`, `np.argwhere` |
 | Element types | `result_type`, `can_cast`, `ufunc_dtype`, `ufunc_dtypes`, `reduce_dtype`, `product_dtype` | `np.result_type`, `np.can_cast`, the result type of every element-wise ufunc of one or two inputs, of sixteen reductions, and of `matmul`, `dot`, `vecdot`, `inner`, `outer` and `tensordot` |
 
-Beyond the rules: `requires` computes the precondition under which a chain of calls runs without raising or copying, `repairs` gives the edits that make a refused call answer, `layout` gives the strides of a result, its contiguity and whether `reshape` copies, and `library` gives every rule answering for one library. Each rule is described with examples in the [guide to the shape rules](https://sofeikov.github.io/shaperules/guide/shape-rules/) and the [guide to element types](https://sofeikov.github.io/shaperules/guide/dtypes/).
+Beyond the rules: `requires` computes the precondition under which a chain of calls runs without raising or copying, `match_shapes` binds symbolic patterns against concrete shapes, `repairs` gives the edits that make a refused call answer, `layout` gives the strides of a result, its contiguity and whether `reshape` copies, and `library` gives every rule answering for one library. Each rule is described with examples in the [guide to the shape rules](https://sofeikov.github.io/shaperules/guide/shape-rules/) and the [guide to element types](https://sofeikov.github.io/shaperules/guide/dtypes/).
 
 ## Status and limits
 
@@ -371,6 +391,7 @@ The rules were extracted from [numty](https://github.com/sofeikov/numty), a mypy
 - [The three answers](https://sofeikov.github.io/shaperules/guide/answers/)
 - [Facts about names](https://sofeikov.github.io/shaperules/guide/facts/): what a caller knows about a size, given to the rules
 - [Preconditions of a chain](https://sofeikov.github.io/shaperules/guide/requires/): the guard under which a chain of calls runs without raising or copying
+- [Matching shapes](https://sofeikov.github.io/shaperules/guide/matching/): binding symbolic patterns against concrete shapes, with linear solving and runs
 - [Repairs](https://sofeikov.github.io/shaperules/guide/repairs/): the edits after which a refused or doubtful call is proven
 - [Found rules](https://sofeikov.github.io/shaperules/guide/found-rules/): a rule for a function with none, found by calling it on small shapes
 - [JAX](https://sofeikov.github.io/shaperules/guide/jax/): the rules answering for JAX, in its 32-bit and 64-bit modes
