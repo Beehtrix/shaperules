@@ -36,12 +36,26 @@ from .test_shape_rules import (
 
 @st.composite
 def facts(draw: st.DrawFn) -> sr.Facts:
-    """Facts about the names the shapes use: bounds, `name <= other`, `name != c`, divisors and equalities."""
+    """Facts about the names the shapes use: bounds, `name <= other`, `name != c/other`, divisors and equalities."""
     out = sr.Facts()
     for name in NAMES:
         kind = draw(
             st.sampled_from(
-                ["none", "none", "low", "low", "high", "both", "within", "fixed", "same", "neq", "div", "formula"]
+                [
+                    "none",
+                    "none",
+                    "low",
+                    "low",
+                    "high",
+                    "both",
+                    "within",
+                    "fixed",
+                    "same",
+                    "neq",
+                    "neq_name",
+                    "div",
+                    "formula",
+                ]
             )
         )
         try:
@@ -59,6 +73,8 @@ def facts(draw: st.DrawFn) -> sr.Facts:
                 out = out.at_most(name, f"{other}{shift}")
             if kind == "neq":
                 out = out.not_equal(name, draw(st.integers(0, 3)))
+            if kind == "neq_name":
+                out = out.not_equal(name, draw(st.sampled_from([n for n in NAMES if n != name])))
             if kind == "div":
                 out = out.multiple_of(name, draw(st.sampled_from([2, 3, 4])))
             if kind == "formula":
@@ -757,6 +773,89 @@ def test_not_equal() -> None:
     assert sr.squeeze((k, 3), facts=sr.Facts().not_equal(k, 1)) == Known((k, 3))
 
 
+def test_not_equal_between_names() -> None:
+    import pickle
+
+    from shaperules.facts import Contradiction
+
+    n, m, k = sr.sym("n"), sr.sym("m"), sr.sym("k")
+    f = sr.Facts().not_equal("n", "m")
+    g = sr.Facts().not_equal("m", "n")
+    assert f == g
+    assert hash(f) == hash(g)
+    assert repr(f) == "Facts(m != n)"
+    assert pickle.loads(pickle.dumps(f)) == f
+    assert sr.Facts().not_equal("µ", "n") == sr.Facts().not_equal("μ", "n")
+    assert sr.Facts().not_equal("n", "3") == sr.Facts().not_equal("n", 3)
+    assert sr.Facts().not_equal("n", "0") == sr.Facts().at_least("n", 1)
+    assert sr.Facts().not_equal(n, m) == f
+
+    # `fresh` names work in pairwise `not_equal`.
+    a_fresh = sr.fresh("a")
+    b_fresh = sr.fresh("b")
+    f_fresh = sr.Facts().not_equal(a_fresh, b_fresh)
+    assert f_fresh.holds({a_fresh: 2, b_fresh: 3}) and not f_fresh.holds({a_fresh: 2, b_fresh: 2})
+
+    # `holds` checks direct, omitted, and aliased pairs.
+    assert f.holds({"n": 1, "m": 2}) and not f.holds({"n": 2, "m": 2})
+    assert f.holds({"n": 2})
+    aliased = sr.Facts().equal("a", "b").not_equal("a", "c")
+    assert not aliased.holds({"b": 3, "c": 3}) and aliased.holds({"b": 3, "c": 4})
+
+    # Tier 1 pin propagation and strict-inequality tightening.
+    assert sr.Facts().equal("a", 0).not_equal("a", "b").low("b") == 1
+    assert sr.squeeze(("b", 3), facts=sr.Facts().equal("a", 1).not_equal("a", "b")) == Known((sr.sym("b"), 3))
+    assert sr.Facts().at_most("a", "b").not_equal("a", "b").low("b") == 1
+    assert sr.Facts().at_most("a", "b").at_most("b", 2).not_equal("a", "b").high("a") == 1
+
+    # Tier 2 Z3 pigeonhole contradiction and pinning.
+    with pytest.raises(Contradiction):
+        (
+            sr.Facts()
+            .at_most("a", 1)
+            .at_most("b", 1)
+            .at_most("c", 1)
+            .not_equal("a", "b")
+            .not_equal("b", "c")
+            .not_equal("a", "c")
+        )
+    pinned = sr.Facts().at_most("a", 1).at_most("b", 1).not_equal("a", "b").multiple_of("a", 2)
+    assert pinned.bounds("a") == (0, 0) and pinned.bounds("b") == (1, 1)
+
+    # Contradictions.
+    for bad in (
+        lambda: sr.Facts().not_equal("n", "n"),
+        lambda: sr.Facts().equal("n", "m").not_equal("n", "m"),
+        lambda: sr.Facts().not_equal("n", "m").equal("n", "m"),
+        lambda: sr.Facts().equal("a", "b").equal("b", "c").not_equal("a", "c"),
+        lambda: sr.Facts().equal("a", "c+1").equal("b", "c+1").not_equal("a", "b"),
+        lambda: sr.Facts().at_most("a", "b").at_most("b", "a").not_equal("a", "b"),
+    ):
+        with pytest.raises(Contradiction):
+            bad()
+
+    # Argument validation.
+    for bad_val in ("m + 1", sr.ANY, "?"):
+        with pytest.raises(ValueError):
+            sr.Facts().not_equal("n", bad_val)
+    for bad_type in (1.5, True, None):
+        with pytest.raises(TypeError):
+            sr.Facts().not_equal("n", bad_type)  # type: ignore[arg-type]
+
+    # Rules use pairwise `not_equal`.
+    large_neq = sr.Facts().at_least("n", 2).at_least("m", 2).not_equal("n", "m")
+    assert isinstance(sr.broadcast((n,), (m,), facts=large_neq), Refused)
+    no_one_neq = sr.Facts().not_equal("n", 1).not_equal("m", 1).not_equal("n", "m")
+    assert isinstance(sr.broadcast((n,), (m,), facts=no_one_neq), Refused)
+    plain_bc = sr.broadcast((n,), (m,), facts=f)
+    assert isinstance(plain_bc, Unknown) and isinstance(plain_bc.likely, Refused)
+    assert plain_bc.likely.refusal.kind == "broadcast"
+    chain_neq = sr.Facts().at_least("n", 2).at_least("m", 2).at_least("k", 2).not_equal("n", "k")
+    assert isinstance(sr.broadcast((n, m), (m, k), facts=chain_neq), Refused)
+    mm_refused = sr.matmul((2, n), (m, 3), facts=f)
+    assert isinstance(mm_refused, Refused) and mm_refused.refusal.kind == "matmul-core"
+
+
 def test_multiple_of() -> None:
     import pickle
 
@@ -858,13 +957,16 @@ def test_equal_to_formula() -> None:
 
 @st.composite
 def mixed_stated_facts(draw: st.DrawFn) -> list[tuple[str, str, str | int]]:
-    """Stated facts across all kinds: bounds, `name <= formula`, `name != c`, divisors and `name == formula`."""
+    """Stated facts across all kinds: bounds, `name <= formula`, `name != c/other`, divisors and `name == formula`."""
     out: list[tuple[str, str, str | int]] = []
     for name in NAMES:
         for _ in range(draw(st.integers(0, 2))):
-            kind = draw(st.sampled_from([">=", "<=", "within", "!=", "%", "=="]))
+            kind = draw(st.sampled_from([">=", "<=", "within", "!=", "!=name", "%", "=="]))
             if kind in (">=", "<=", "!="):
                 out.append((name, kind, draw(st.integers(0, 3))))
+            elif kind == "!=name":
+                other = draw(st.sampled_from([n for n in NAMES if n != name]))
+                out.append((name, "!=", other))
             elif kind == "%":
                 out.append((name, "%", draw(st.sampled_from([2, 3, 4]))))
             elif kind == "==":

@@ -86,7 +86,7 @@ class Facts:
     - `name <= c`, for an integer `c`;
     - `name <= size`, for a size over other names, such as the number of
       elements a mask selects from an axis;
-    - `name != c`, for an integer `c`;
+    - `name != value`, for an integer or another name;
     - `c` divides `name` (`name % c == 0`), for a positive integer `c`;
     - `name == size`, for an integer, another name, or a formula over other
       names, such as `b == 2*c`;
@@ -116,6 +116,7 @@ class Facts:
         "_rank",
         "_fixed",
         "_excluded",
+        "_neq",
         "_divisors",
         "_complex_names",
     )
@@ -127,6 +128,7 @@ class Facts:
     _rank: dict[str, int]
     _fixed: dict[str, int | PolyForm]
     _excluded: dict[str, frozenset[int]]
+    _neq: frozenset[tuple[str, str]]
     _divisors: dict[str, int]
     _complex_names: frozenset[str]
 
@@ -135,22 +137,39 @@ class Facts:
 
     def _set(self, stated: tuple[tuple[str, str, Dim], ...]) -> None:
         sizes = tuple(fact for fact in stated if fact[1] != _RANK)
-        low, high, within, excluded, divisors, equations = _derive(sizes)
+        low, high, within, excluded, divisors, equations, neq_pairs = _derive(sizes)
         fixed = _fixed(low, high, within, equations, excluded, divisors)
-        if equations:
+        if equations or neq_pairs:
             # Two equations can pin a name that neither pinned alone, e.g. `a == b + 1` and `a == 2*b`.
-            # Re-derive with any newly pinned integer bounds so bounds, exclusions and divisors stay in sync.
+            # Re-derive with any newly pinned integer bounds so bounds, exclusions, pairs and divisors stay in sync.
             extra: list[tuple[str, str, Dim]] = []
             for who, val in fixed.items():
                 if isinstance(val, int) and (low.get(who, 0) != val or high.get(who) != val):
                     extra.append((who, ">=", val))
                     extra.append((who, "<=", val))
             if extra:
-                low, high, within, excluded, divisors, equations = _derive((*sizes, *extra))
+                low, high, within, excluded, divisors, equations, neq_pairs = _derive((*sizes, *extra))
                 fixed = _fixed(low, high, within, equations, excluded, divisors)
         if fixed:
-            _check_fixed(within, fixed, low, high, excluded, divisors)
+            _check_fixed(within, fixed, low, high, excluded, divisors, neq_pairs)
             within = _rewritten(within, fixed)
+        pruned_neq: set[tuple[str, str]] = set()
+        for a, b in neq_pairs:
+            sa = fixed.get(a, forms.atom(a))
+            sb = fixed.get(b, forms.atom(b))
+            if isinstance(sa, int) and (nb := forms.as_name(sb)) is not None:
+                excluded.setdefault(nb, set()).add(sa)
+            elif isinstance(sb, int) and (na := forms.as_name(sa)) is not None:
+                excluded.setdefault(na, set()).add(sb)
+            elif (na := forms.as_name(sa)) is not None and (nb := forms.as_name(sb)) is not None:
+                if na == nb:
+                    raise Contradiction(f"the facts contradict each other: {a} cannot differ from {b}")
+                high_a, high_b = high.get(na), high.get(nb)
+                if not (
+                    (high_a is not None and high_a < low.get(nb, 0))
+                    or (high_b is not None and high_b < low.get(na, 0))
+                ):
+                    pruned_neq.add((na, nb) if na < nb else (nb, na))
         pruned_excluded: dict[str, frozenset[int]] = {}
         if excluded:
             for who, out in excluded.items():
@@ -161,7 +180,7 @@ class Facts:
                 if kept:
                     pruned_excluded[who] = kept
         pruned_divisors = {who: d for who, d in divisors.items() if d > 1}
-        complex_names = _complex_names(sizes, within, equations, pruned_excluded, pruned_divisors)
+        complex_names = _complex_names(sizes, within, equations, pruned_excluded, pruned_divisors, pruned_neq)
         rank: dict[str, int] = {}
         for who, relation, bound in stated:
             if relation == _RANK:
@@ -174,6 +193,7 @@ class Facts:
         object.__setattr__(self, "_rank", rank)
         object.__setattr__(self, "_fixed", fixed)
         object.__setattr__(self, "_excluded", pruned_excluded)
+        object.__setattr__(self, "_neq", frozenset(pruned_neq))
         object.__setattr__(self, "_divisors", pruned_divisors)
         object.__setattr__(self, "_complex_names", complex_names)
         for who in dict.fromkeys(who for who, _ in within) if fixed else ():
@@ -292,35 +312,52 @@ class Facts:
             raise ValueError(f"a fact cannot fix {who} in terms of itself: {who} == {fmt(value)}")
         return self._with((who, "==", value))
 
-    def not_equal(self, name: DimLike, value: int) -> Facts:
+    def not_equal(self, name: DimLike, value: DimLike) -> Facts:
         """These facts and `name != value`.
 
-        `name != 0` is stored as the bound `name >= 1`, since a name is
-        never negative, and a negative `value` changes nothing. With bounds
-        that meet an excluded value, the bound tightens past it: `n >= 1`
-        and `n != 1` give `n >= 2`.
+        For an integer `value`, `name != 0` is stored as the bound
+        `name >= 1`, since a name is never negative, and a negative `value`
+        changes nothing. With bounds that meet an excluded value, the bound
+        tightens past it: `n >= 1` and `n != 1` give `n >= 2`.
+
+        For another name, the pair is stored in alphabetical order so
+        `not_equal("n", "m")` and `not_equal("m", "n")` are equal.
 
         Args:
             name: A name, as text or as the size `sym` or `fresh` returns.
-            value: An integer.
+            value: An integer or another name.
 
         Returns:
             A new `Facts`.
 
         Raises:
-            TypeError: When `value` is not an integer, a bool among them.
-            ValueError: When `name` is not one name, or the facts contradict
-                each other.
+            TypeError: When `value` is not an integer or a name, a bool
+                among them.
+            ValueError: When `name` is not one name, when `value` is `ANY`
+                or a compound formula, or when the facts contradict each
+                other (`n != n` raises `Contradiction`).
         """
         who = _name(name)
         value = as_integer(value)  # type: ignore[assignment]
-        if type(value) is not int:
-            raise TypeError(f"an excluded value is an integer, not {value!r}")
-        if value < 0:
-            return self
-        if value == 0:
-            return self._with((who, ">=", 1))
-        return self._with((who, "!=", value))
+        if type(value) is str or type(value) is PolyForm:
+            value = _size(value)
+        if isinstance(value, AnyDim):
+            raise ValueError("a fact cannot compare a name with ANY")
+        if type(value) is int:
+            if value < 0:
+                return self
+            if value == 0:
+                return self._with((who, ">=", 1))
+            return self._with((who, "!=", value))
+        if type(value) is not PolyForm:
+            raise TypeError(f"an excluded value is an integer or one name, not {value!r}")
+        other = forms.as_name(value)
+        if other is None:
+            raise ValueError(f"not_equal takes an integer or one name, not {fmt(value)}")
+        if who == other:
+            raise Contradiction(f"the facts contradict each other: {who} cannot differ from itself")
+        a, b = (who, other) if who < other else (other, who)
+        return self._with((a, "!=", forms.atom(b)))
 
     def multiple_of(self, name: DimLike, divisor: int) -> Facts:
         """These facts and "`divisor` divides `name`", `name % divisor == 0`.
@@ -526,6 +563,23 @@ class Facts:
                 return False
             if self._divisors and value % self._divisors.get(who, 1) != 0:
                 return False
+        if self._neq:
+            rep_vals: dict[str, int] = {}
+            for who, value in sizes.items():
+                mapped = self._fixed.get(who)
+                if mapped is None:
+                    rep: str | None = who
+                elif isinstance(mapped, PolyForm):
+                    rep = forms.as_name(mapped)
+                else:
+                    rep = None
+                if rep is not None:
+                    if rep in rep_vals and rep_vals[rep] != value:
+                        return False
+                    rep_vals[rep] = value
+            for a, b in self._neq:
+                if a in rep_vals and b in rep_vals and rep_vals[a] == rep_vals[b]:
+                    return False
         for who, relation, bound in self._stated:
             if relation == _RANK or who not in sizes:
                 continue
@@ -535,9 +589,13 @@ class Facts:
                     return False
                 continue
             if relation == "!=":
-                assert isinstance(bound, int)
-                if sizes[who] == bound:
-                    return False
+                if isinstance(bound, int):
+                    if sizes[who] == bound:
+                        return False
+                else:
+                    other = forms.as_name(bound)
+                    if other is not None and other in sizes and sizes[who] == sizes[other]:
+                        return False
                 continue
             if isinstance(bound, int):
                 value = bound
@@ -684,12 +742,14 @@ def _derive(
     dict[str, set[int]],
     dict[str, int],
     tuple[tuple[str, PolyForm], ...],
+    set[tuple[str, str]],
 ]:
-    """The least and greatest size of each name, `name <= size`, exclusions, divisors and formula equalities."""
+    """The least and greatest size of each name, `name <= size`, exclusions, divisors, equations and `!=` pairs."""
     low: dict[str, int] = {}
     high: dict[str, int] = {}
     within: list[tuple[str, Dim]] = []
     excluded: dict[str, set[int]] = {}
+    neq_pairs: set[tuple[str, str]] = set()
     divisors: dict[str, int] = {}
     raw_equations: list[tuple[str, PolyForm]] = []
     max_bits = 64
@@ -700,9 +760,15 @@ def _derive(
             assert isinstance(bound, int)
             low[who] = max(low.get(who, 0), bound)
         elif relation == "!=":
-            assert isinstance(bound, int)
-            if bound >= 0:
-                excluded.setdefault(who, set()).add(bound)
+            if isinstance(bound, int):
+                if bound >= 0:
+                    excluded.setdefault(who, set()).add(bound)
+            else:
+                other = forms.as_name(bound)
+                assert other is not None
+                if who == other:
+                    raise Contradiction(f"the facts contradict each other: {who} cannot differ from itself")
+                neq_pairs.add((who, other) if who < other else (other, who))
         elif relation == _DIVIDES:
             assert isinstance(bound, int)
             divisors[who] = lcm(divisors.get(who, 1), bound)
@@ -777,6 +843,8 @@ def _derive(
                         changed = True
         if equations and _propagate_equations(equations, low, high, excluded, divisors, low_cap, div_cap):
             changed = True
+        if neq_pairs and _propagate_neq(neq_pairs, plain, low, high, excluded, low_cap):
+            changed = True
         if (excluded or divisors) and plain_eq and _sync_plain_eq(plain_eq, excluded, divisors, div_cap):
             changed = True
         if (excluded or divisors) and _tighten_discrete(low, high, excluded, divisors):
@@ -813,6 +881,7 @@ def _derive(
             bool(raw_equations)
             and any(_has_floor(b) or any(len(m) > 1 for m, _ in b.terms) for _, b in raw_equations)
         )
+        or (bool(neq_pairs) and (bool(high) or bool(equations) or bool(raw_equations) or bool(within)))
     )
     if needs_smt_check:
         from . import _smt
@@ -831,6 +900,10 @@ def _derive(
                 if isinstance(bound, PolyForm):
                     candidates.add(who)
                     candidates.update(forms.names(bound))
+        if neq_pairs:
+            for left_name, right_name in neq_pairs:
+                candidates.add(left_name)
+                candidates.add(right_name)
         open_candidates = [n for n in candidates if low.get(n, 0) != high.get(n)]
         if open_candidates:
             verdict, pinned = _smt.unique_from_stated(stated, open_candidates)
@@ -840,12 +913,60 @@ def _derive(
                 for who, val in pinned.items():
                     low[who] = max(low.get(who, 0), val)
                     high[who] = min(high.get(who, val), val)
+                if neq_pairs:
+                    _propagate_neq(neq_pairs, plain, low, high, excluded, low_cap)
                 if excluded or divisors:
                     _tighten_discrete(low, high, excluded, divisors)
                 _check(low, high)
         elif _smt.check_stated_sat(stated) is False:
             raise Contradiction("the facts contradict each other")
-    return low, high, tuple(within), excluded, divisors, tuple(equations)
+    return low, high, tuple(within), excluded, divisors, tuple(equations), neq_pairs
+
+
+def _propagate_neq(
+    neq_pairs: set[tuple[str, str]],
+    plain: set[tuple[str, str]],
+    low: dict[str, int],
+    high: dict[str, int],
+    excluded: dict[str, set[int]],
+    low_cap: int,
+) -> bool:
+    """Propagate pinned exclusions and strict-inequality bounds across pairwise `a != b` facts."""
+    changed = False
+    for a, b in neq_pairs:
+        if (a, b) in plain and (b, a) in plain:
+            raise Contradiction(f"the facts contradict each other: {a} cannot equal and differ from {b}")
+        if a in high and low.get(a, 0) == high[a]:
+            val = high[a]
+            if val not in excluded.get(b, ()):
+                excluded.setdefault(b, set()).add(val)
+                changed = True
+        if b in high and low.get(b, 0) == high[b]:
+            val = high[b]
+            if val not in excluded.get(a, ()):
+                excluded.setdefault(a, set()).add(val)
+                changed = True
+        if (a, b) in plain:
+            need = low.get(a, 0) + 1
+            if need > low.get(b, 0) and (b in high or need.bit_length() <= low_cap):
+                low[b] = need
+                changed = True
+            if b in high:
+                most = high[b] - 1
+                if a not in high or most < high[a]:
+                    high[a] = most
+                    changed = True
+        if (b, a) in plain:
+            need = low.get(b, 0) + 1
+            if need > low.get(a, 0) and (a in high or need.bit_length() <= low_cap):
+                low[a] = need
+                changed = True
+            if a in high:
+                most = high[a] - 1
+                if b not in high or most < high[b]:
+                    high[b] = most
+                    changed = True
+    return changed
 
 
 def _complex_names(
@@ -854,10 +975,16 @@ def _complex_names(
     equations: tuple[tuple[str, PolyForm], ...],
     excluded: Mapping[str, frozenset[int]],
     divisors: Mapping[str, int],
+    neq_pairs: set[tuple[str, str]],
 ) -> frozenset[str]:
-    """Names coupled through equations, non-int inequalities, exclusions, or divisors."""
+    """Names coupled through equations, non-int inequalities, exclusions, divisors, or `!=` pairs."""
     seeds: set[str] = set(excluded) | set(divisors)
     adj: dict[str, set[str]] = {}
+    for a, b in neq_pairs:
+        seeds.add(a)
+        seeds.add(b)
+        adj.setdefault(a, set()).add(b)
+        adj.setdefault(b, set()).add(a)
     for who, relation, bound in sizes:
         if relation == "==" and isinstance(bound, PolyForm):
             group = [who, *forms.names(bound)]
@@ -1347,8 +1474,14 @@ def _check_fixed(
     high: Mapping[str, int],
     excluded: Mapping[str, set[int]],
     divisors: Mapping[str, int],
+    neq_pairs: set[tuple[str, str]],
 ) -> None:
-    """Check inequalities, exclusions and divisors once fixed names are written as their values."""
+    """Check inequalities, exclusions, `!=` pairs and divisors once fixed names are written as their values."""
+    for a, b in neq_pairs:
+        sa = forms.substitute(forms.atom(a), fixed)
+        sb = forms.substitute(forms.atom(b), fixed)
+        if sa == sb:
+            raise Contradiction(f"the facts contradict each other: {a} cannot differ from {b}")
     for who, bound in within:
         if isinstance(bound, AnyDim):
             continue

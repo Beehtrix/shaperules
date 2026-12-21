@@ -144,14 +144,14 @@ This change adds no CI jobs, no matrix entries, and no eager JAX calls. Tier 1 f
 - **Golden capture:** Run `uv run python tools/golden.py --check` and regenerate `tests/golden/numpy.json.gz` only if a grid answer changes.
 - **Docs:** Update `docs/guide/facts.md`, `docs/guide/runs.md`, `docs/internals/runs.md`, and `docs/internals/limitations.md` to reflect pairwise `not_equal` and 1D (and optional 2D) right-operand runs in `matmul`.
 
-## 5. Open design decisions
+## 5. Design decisions
 
-Confirm these four choices before implementation starts:
+All four design choices are settled for this implementation:
 
-1. **Canonical pair ordering in `Facts._stated`:** Store `(min(a, b), "!=", atom(max(a, b)))` so `Facts().not_equal("n", "m") == Facts().not_equal("m", "n")`, hashes match, and Z3 cache hits improve. The trade-off is that `repr(Facts().not_equal("n", "m"))` prints `Facts(m != n)`. Confirm this approach, or prefer keeping caller order in `repr` with normalized equality and hashing.
-2. **`Compare.as_facts` support for `n != m`:** Extend `Compare.as_facts` in `src/shaperules/cases.py` so `compare("n", "!=", "m").as_facts()` returns `Facts().not_equal("n", "m")` (updating `tests/test_cases.py:302`), while leaving `GuardParts.other` unchanged in `src/shaperules/chains.py`. Confirm.
-3. **2D right-operand runs in `matmul`:** The same proof and a one-line tail extension handle `matmul(("*B", "k"), ("k", "m")) -> Known((*B, m))` alongside 1D right operands. Confirm whether to include 2D right operands in this PR or keep the scope strictly 1D as written in issue #267.
-4. **`Facts.not_equal` argument scope:** Keep `Facts.not_equal` restricted to an integer or a single name, raising `ValueError` for compound formulas such as `"m + 1"`. Confirm.
+1. **Canonical pair ordering in `Facts._stated`:** Store `(min(a, b), "!=", atom(max(a, b)))` so `Facts().not_equal("n", "m") == Facts().not_equal("m", "n")`, hashes match, and Z3 cache hits improve (`repr(Facts().not_equal("n", "m"))` prints `Facts(m != n)`).
+2. **`Compare.as_facts` support for `n != m`:** Extend `Compare.as_facts` in `src/shaperules/cases.py` so `compare("n", "!=", "m").as_facts()` returns `Facts().not_equal("n", "m")` (updating `tests/test_cases.py:302`), while leaving `GuardParts.other` unchanged in `src/shaperules/chains.py`.
+3. **2D right-operand runs in `matmul`:** Include `matmul(("*B", "k"), ("k", "m")) -> Known((*B, m))` alongside 1D right operands (`len(right) in (1, 2)`).
+4. **`Facts.not_equal` argument scope:** Keep `Facts.not_equal` restricted to an integer or a single name, raising `ValueError` for compound formulas such as `"m + 1"`.
 
 ## 6. Verification plan
 

@@ -299,7 +299,8 @@ def test_a_bound_is_a_fact_for_its_branch() -> None:
     # Conditions facts still cannot express: disjunctions, non-divisibility, general inequalities.
     assert any_of(compare("n", "==", 3), compare("n", "==", 1)).as_facts() is None
     assert (~divides("n", 2)).as_facts() is None
-    assert compare("n", "!=", "m").as_facts() is None
+    assert compare("n", "!=", "m").as_facts() == sr.Facts().not_equal("n", "m")
+    assert compare("n + 1", "!=", "2*m").as_facts() is None
     assert compare("2*b", "==", "3*c").as_facts() is None
     with pytest.raises(ValueError):
         compare("n", "<=", 2).as_facts(sr.Facts().at_least("n", 5))
@@ -339,6 +340,14 @@ def test_non_bound_facts_settle_cases_and_branches() -> None:
     assert all_of(compare("m", "!=", 1), compare("m", "!=", 3)).under(narrow) is False
     assert divides("n", 4).under(sr.Facts().multiple_of("n", 4)) is True
     assert divides("n + 1", 4).under(sr.Facts().multiple_of("n", 2)) is False
+    # Pairwise `not_equal` settles `==`, `!=`, and strict inequalities through Z3.
+    neq = sr.Facts().not_equal("n", "m")
+    assert compare("n", "!=", "m").under(neq) is True
+    assert compare("n", "==", "m").under(neq) is False
+    assert compare("n", ">=", "m + 1").under(sr.Facts().at_most("m", "n").not_equal("m", "n")) is True
+    bc_nm = sr.broadcast(("n",), ("m",))
+    assert isinstance(bc_nm, Unknown) and bc_nm.cases is not None
+    assert isinstance(bc_nm.cases.under(sr.Facts().at_least("n", 2).at_least("m", 2).not_equal("n", "m")), Refused)
 
 
 @RUNS

@@ -33,6 +33,7 @@ The element-type rules (`result_type`, `can_cast`, `ufunc_dtype`, `ufunc_dtypes`
 | `equal(name, other)` | `name == other`, for another name: `at_most` it both ways |
 | `equal(name, size)` | `name == size`, for a formula over other names, such as `"2*c"` or `"m + 1"` |
 | `not_equal(name, c)` | `name != c`, for an integer `c`; `name != 0` is stored as `name >= 1` |
+| `not_equal(name, other)` | `name != other`, for another name, stored in alphabetical order |
 | `multiple_of(name, c)` | `c` divides `name` (`name % c == 0`), for a positive integer `c` |
 | `rank_at_least(run, c)` | the [run of axes](runs.md) `run` has at least `c` axes |
 
@@ -133,13 +134,15 @@ A name is fixed to an integer when its least and greatest size are that integer,
 
 ## Not equal and divisibility
 
-Two facts say what bounds cannot: `not_equal(name, c)` rules out one integer, and `multiple_of(name, c)` says `c` divides `name`. `squeeze` reads `n != 1` to keep an axis (or refuse an explicit `axis=0`), `reshape` with `-1` reads a divisor to settle the hole, and `Cases.under(facts)` drops the cases either rules out:
+Two facts say what bounds cannot: `not_equal(name, value)` rules out one integer or another name, and `multiple_of(name, c)` says `c` divides `name`. `squeeze` reads `n != 1` to keep an axis (or refuse an explicit `axis=0`), `broadcast` refuses two names at least 2 that differ, `reshape` with `-1` reads a divisor to settle the hole, and `Cases.under(facts)` drops the cases either rules out:
 
 ```python
 >>> sr.fmt_shape(sr.squeeze(("n", 3), facts=sr.Facts().not_equal("n", 1)).unwrap())
 '(n, 3)'
 >>> sr.squeeze(("n", 3), axis=0, facts=sr.Facts().not_equal("n", 1)).refusal.kind
 'squeeze-size'
+>>> sr.broadcast(("n",), ("m",), facts=sr.Facts().at_least("n", 2).at_least("m", 2).not_equal("n", "m")).refusal.kind
+'broadcast'
 >>> sr.fmt_shape(sr.reshape(("d",), (4, -1), facts=sr.Facts().multiple_of("d", 4)).unwrap())
 '(4, d//4)'
 >>> attn = sr.Facts().multiple_of("d", 4).at_least("b", 1).at_least("s", 1)
@@ -148,11 +151,13 @@ Two facts say what bounds cannot: `not_equal(name, c)` rules out one integer, an
 
 ```
 
-`Condition.as_facts` returns these facts too, so the whole condition of a branch such as `if n != 1:` or `assert d % 4 == 0` becomes `Facts`:
+`Condition.as_facts` returns these facts too, so the whole condition of a branch such as `if n != 1:`, `if n != m:` or `assert d % 4 == 0` becomes `Facts`:
 
 ```python
 >>> sr.cases.compare("n", "!=", 1).as_facts()
 Facts(n != 1)
+>>> sr.cases.compare("n", "!=", "m").as_facts()
+Facts(m != n)
 >>> sr.cases.divides("d", 4).as_facts()
 Facts(d % 4 == 0)
 >>> sr.cases.compare("b", "==", "2*c").as_facts()

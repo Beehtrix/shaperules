@@ -47,7 +47,7 @@ This is breaking for a client that walks a `Known` shape and takes every entry f
 
 It costs a third kind of atom in the canonical form, a substitution that takes a run's sizes, and the oracle's work to evaluate it. Until then those rules answer `Unknown`.
 
-**4. Looking inside a run.** Not in the trial. `matmul(("*B", "k"), ("k",))` is `(*B,)` at every rank. The proof is by cases: `B` empty, or `B` with its last size taken out under a fresh name, `(*B', b)`. Each case has a known place for every axis. The cost:
+**4. Looking inside a run.** Not in the trial. `matmul(("*B", "k"), ("k",))` and `matmul(("*B", "k"), ("k", "m"))` are now answered directly because their results (`(*B,)` and `(*B, m)`) are rank-invariant for every length of `B`. Other cases such as `broadcast(("*B",), ("*B", "k"))` still need a proof by cases: `B` empty, or `B` with its last size taken out under a fresh name, `(*B', b)`. Each case has a known place for every axis. The cost:
 
 - every rule that splits does its work twice, once per case;
 - the answers must be joined back into a spelling with `*B`, so the second case's `(*B', b)` must be read as `(*B,)`;

@@ -604,7 +604,10 @@ def matmul(a: ShapeLike | str, b: ShapeLike | str, *, facts: Facts | None = None
 
     An operand with a run of axes is answered when its last two axes come
     after the run, so that it is a stack of matrices for every length of
-    the run. Its leading axes then broadcast as `broadcast` does.
+    the run. Its leading axes then broadcast as `broadcast` does. A left
+    operand with one axis after its run paired with a 1D or 2D right
+    operand without a run is also answered: `(*B, k) @ (k,)` is `(*B,)`
+    and `(*B, k) @ (k, m)` is `(*B, m)` for every length of `B`.
 
     Args:
         a: The shape of the left operand.
@@ -635,6 +638,12 @@ def general_matmul(a: ShapeLike | str, b: ShapeLike | str) -> Outcome[Shape]:
         f"matmul: shapes {fmt_shape(left)} and {fmt_shape(right)} do not align: "
         f"the last axis of the first must equal the last-but-one of the second",
     )
+    left_at, right_at = run_at(left), run_at(right)
+    if left_at is not None and len(left) - left_at == 2 and right_at is None and len(right) in (1, 2):
+        core_sizes = [_size(left[-1]), _size(right[0])]
+        core = meet(core_sizes, refusal, "the inner sizes of the product")
+        result_tail: tuple[Dim, ...] = () if len(right) == 1 else (_size(right[1]),)
+        return assemble([check_only(core), *left[:-1], *result_tail])
     for operand in (left, right):
         at = run_at(operand)
         if at is not None and len(operand) - at < 3:

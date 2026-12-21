@@ -126,15 +126,15 @@ class Condition:
         A condition becomes facts when it is a bound (`n >= 1`, `n <= 4`,
         `k <= n`), an equality of a name with an integer, another name or a
         formula (`n == 3`, `n == m`, `b == 2*c`), a name unequal to an
-        integer (`n != 1`), divisibility of a name (`a % 4 == 0`), or
-        several of those joined by "and".
+        integer or another name (`n != 1`, `n != m`), divisibility of a
+        name (`a % 4 == 0`), or several of those joined by "and".
 
         Args:
             facts: Facts to add the condition to. None starts from none.
 
         Returns:
             The facts and the condition, or None when facts cannot express
-            it: `n == 1 or n == 3`, `n % 2 != 0`, `n != m`.
+            it: `n == 1 or n == 3`, `n % 2 != 0`, `n + 1 != 2*m`.
 
         Raises:
             ValueError: When the condition contradicts the facts given.
@@ -320,6 +320,8 @@ class Compare(Condition):
                 return out.not_equal(self.left, self.right)
             if right is not None and isinstance(self.left, int):
                 return out.not_equal(self.right, self.left)
+            if left is not None and right is not None:
+                return out.not_equal(self.left, self.right)
             return None
         # The facts are given the sizes, not the text of their names, which `parse` refuses for `k#1` or `if`.
         if left is not None and isinstance(self.right, int):
