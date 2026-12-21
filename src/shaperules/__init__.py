@@ -24,6 +24,7 @@ from importlib.metadata import version as _installed_version
 
 from . import cases, dims, dtypes, facts, forms, functions, layout
 from ._dialect import Dialect, library
+from .adapters import Adapter, AdapterOp, AdapterStep, synthesize_adapter
 from .axes import (
     arg_reduce,
     cumulative,
@@ -75,6 +76,7 @@ from .elementwise import broadcast, broadcast_arrays, broadcast_pair, broadcast_
 from .facts import Facts
 from .forms import Floor, Form, PolyForm
 from .functions import FoundRule, argpartition, diff, function_shape, like, pad, partition, repeat, searchsorted, tile
+from .graph import EdgeEdit, GraphRepair, StepEdit, repair_graph
 from .indexing import IntArray, Mask, argwhere, flatnonzero, index, nonzero, slice_length
 from .layout import Layout
 from .matching import Bindings, match_shapes
@@ -100,13 +102,18 @@ __all__ = [
     "ANY",
     "ANY_RUN",
     "DTYPES",
+    "Adapter",
+    "AdapterOp",
+    "AdapterStep",
     "AnyDim",
     "Bindings",
     "Dim",
     "DimLike",
+    "EdgeEdit",
     "Floor",
     "Form",
     "FoundRule",
+    "GraphRepair",
     "Known",
     "Layout",
     "PolyForm",
@@ -125,6 +132,7 @@ __all__ = [
     "Sizes",
     "ShapeRefused",
     "ShapeUnknown",
+    "StepEdit",
     "Unknown",
     "UnsupportedArgument",
     "arg_reduce",
@@ -170,6 +178,7 @@ __all__ = [
     "reduce_shape_names",
     "reduce_dtype",
     "repairs",
+    "repair_graph",
     "requires",
     "reshape",
     "result_type",
@@ -181,6 +190,7 @@ __all__ = [
     "substitute_shape",
     "swapaxes",
     "sym",
+    "synthesize_adapter",
     "tensordot",
     "transpose",
     "ufunc_dtype",

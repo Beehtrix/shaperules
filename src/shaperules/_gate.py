@@ -427,6 +427,10 @@ DTYPE = Kind(
 DTYPE_NAME = Kind("dtype name", "a str", is_text)
 CASTING = Kind("casting", "a str", is_text)
 LAYOUT = Kind("layout", "a Layout", is_layout)
+LAYOUT_OR_NONE = Kind(
+    "layout or None", "",
+    reason="checked by the rule: a Layout or None, TypeError otherwise",
+)
 
 FACTS = Kind("facts", "", reason="checked by the rule: a Facts or None, TypeError otherwise (facts.uses_facts)")
 SETTINGS = Kind(
@@ -494,7 +498,24 @@ TABLE: dict[str, dict[str, Kind]] = {
     "slice_length": {"size": SIZE, "item": SLICE, "facts": FACTS},
     # Repairs and chains.
     "repairs": {"rule": RULE, "operands": SHAPES, "expect": SHAPE_OR_NONE, "axis": AXES, "facts": FACTS},
+    "repair_graph": {
+        "chain": CHAIN,
+        "expect": SHAPE_OR_NONE,
+        "facts": FACTS,
+        "max_edits": LIMIT,
+        "allow_insert": BOOL,
+        "allow_guarded": BOOL,
+        "max_candidates": LIMIT,
+    },
     "requires": {"chain": CHAIN, "facts": FACTS, "expect": SHAPE_OR_NONE, "max_paths": LIMIT, "no_copy": BOOL},
+    "synthesize_adapter": {
+        "source": SHAPE,
+        "expect": SHAPE,
+        "facts": FACTS,
+        "layout": LAYOUT_OR_NONE,
+        "zero_copy": BOOL,
+        "max_candidates": LIMIT,
+    },
     # Element types.
     "can_cast": {"source": DTYPE, "target": DTYPE, "casting": CASTING},
     "product_dtype": {"name": DTYPE_NAME, "a": DTYPE, "b": DTYPE},

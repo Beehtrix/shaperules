@@ -31,11 +31,13 @@ from shaperules._libraries.records import ElementTypes, EmptyOperand, Joins
 ROOT = Path(__file__).resolve().parent.parent
 
 RULE_MODULES = {
+    "shaperules.adapters",
     "shaperules.axes",
     "shaperules.chains",
     "shaperules.dtypes",
     "shaperules.elementwise",
     "shaperules.functions",
+    "shaperules.graph",
     "shaperules.indexing",
     "shaperules.products",
     "shaperules.repairs",

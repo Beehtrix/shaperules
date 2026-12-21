@@ -241,7 +241,7 @@ No library is needed to use shaperules. Each is the reference in the tests. Ever
 
 ```python
 >>> len(sr.library("numpy").held), len(jax.held), len(torch.held), len(mlx.held), len(strict.held)
-(59, 53, 51, 45, 42)
+(61, 55, 53, 47, 44)
 
 ```
 

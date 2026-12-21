@@ -29,6 +29,7 @@ from shaperules.indexing import IntArray, Mask
 
 PASS_THROUGH = {
     _gate.FACTS: "facts",
+    _gate.LAYOUT_OR_NONE: "layout or None",
     _gate.SETTINGS: "the settings of `function_shape`",
 }
 """The kinds the gate passes through unchecked."""
@@ -120,6 +121,15 @@ BASE: dict[str, dict[str, Any]] = {
     "reduce_dtype": {"name": "sum", "dtype": "int32"},
     "reduce_shape": {"name": "sum", "shape": (2, 3), "axis": 0, "keepdims": False},
     "repairs": {"rule": "concatenate", "operands": [(2, 3), (3, 3)], "expect": None, "axis": 1},
+    "repair_graph": {
+        "chain": Chain({"x": (2, 3)}, [Step("transpose", Ref("x"), (0,))]),
+        "expect": (2, 3),
+        "facts": None,
+        "max_edits": 1,
+        "allow_insert": True,
+        "allow_guarded": False,
+        "max_candidates": 64,
+    },
     "repeat": {"shape": (3,), "repeats": 2, "axis": None},
     "requires": {
         "chain": Chain({"x": (2, 3)}, [Step("transpose", Ref("x"))]),
@@ -127,6 +137,14 @@ BASE: dict[str, dict[str, Any]] = {
         "expect": None,
         "max_paths": 256,
         "no_copy": False,
+    },
+    "synthesize_adapter": {
+        "source": ("B", "T", "H*D"),
+        "expect": ("B", "H", "T", "D"),
+        "facts": None,
+        "layout": None,
+        "zero_copy": False,
+        "max_candidates": 64,
     },
     "reshape": {"shape": (6,), "newshape": (2, 3)},
     "result_type": {"operands": ("int8", "int16")},

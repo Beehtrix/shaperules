@@ -288,7 +288,7 @@ def test_it_is_public_as_measured() -> None:
     strict = sr.library(NAME)
     assert strict is sr.library(NAME) and strict.name == NAME
     assert repr(strict) == "shaperules.library('array-api-strict')"
-    assert strict.held == _dialect.ARRAY_API_STRICT_HELD and dict(strict.bugs) == {} and len(strict.held) == 42
+    assert strict.held == _dialect.ARRAY_API_STRICT_HELD and dict(strict.bugs) == {} and len(strict.held) == 44
     assert _kind(strict.index((2,), True)) == "index-bool"
     assert strict.pad((3,), 1) == _held().pad((3,), 1)
     with pytest.raises(TypeError, match=r"library\('array-api-strict'\) does not take the settings given: device"):

@@ -107,7 +107,7 @@ To build the Three-Phase Factorization, we compute a **common multiplicative ref
    - **Sub-tier 1a (Uncoalesced refinement):** $\mathcal{A}$ refines the original source axes $S'$ directly. This handles `(B, T, H*D) -> (B, H, T, D)` and `(B, H, T, D) -> (B, T, H*D)`.
    - **Sub-tier 1b (Block-coalesced refinement):** $\mathcal{A}$ refines the coalesced super-modes $L_{\text{src}}^{\text{coal}}$. This handles contiguous block re-factoring such as `(B, 4, 3, T) -> (B, 2, T, 6)`.
 
-**Tier 2 — Opaque flat-reshape fallback:** When $\operatorname{vol}(S) \equiv_F \operatorname{vol}(T)$ holds globally (or $T$ uses `-1`) and no Tier 1 refinement fits—or as a lower-ranked option—emit `reshape(T)` directly and check it via `layout.reshape` and `requires(..., no_copy=True)`.
+**Tier 2 — Opaque flat-reshape fallback:** When $\operatorname{vol}(S) \equiv_F \operatorname{vol}(T)$ holds globally (or $T$ uses `-1`) and no Tier 1 refinement succeeds, emit `reshape(T)` directly and check it via `layout.reshape` and `requires(..., no_copy=True)`. This keeps data-scrambling flat reshapes from competing with valid semantic adapters.
 
 **Scope of volume-conserving size changes.** Three cases arise when sizes change while $\operatorname{vol}(S) = \operatorname{vol}(T)$:
 
@@ -149,9 +149,9 @@ Every lowered pipeline is checked in two clean layers:
 
 Valid adapters are sorted deterministically by:
 
-$$\text{order}(A) = (\text{view\_class},\; \text{semantic\_class},\; \lvert A.\text{steps} \rvert,\; \text{reshapes}(A),\; \text{canonical}(A.\text{steps})),$$
+$$\text{order}(A) = (\text{is\_opaque},\; \text{view\_class},\; \text{semantic\_class},\; \lvert A.\text{steps} \rvert,\; \text{reshapes}(A),\; \text{canonical}(A.\text{steps})),$$
 
-where `view_class` is `0` (`Known(True)`), `1` (`Unknown` guarded), `2` (`Known(False)`), and `semantic_class` is `0` (Tier 1a axis-preserving), `1` (Tier 1b block-coalesced), `2` (Tier 2 opaque flat reshape).
+where `is_opaque` is `False` for Tier 1 and `True` for Tier 2, `view_class` is `0` (`Known(True)`), `1` (`Unknown` guarded), `2` (`Known(False)`), and `semantic_class` is `0` (Tier 1a axis-preserving), `1` (Tier 1b block-coalesced), `2` (Tier 2 opaque flat reshape).
 
 ## 3. Part II: Bidirectional abstract interpretation on a shape-demand semilattice (`repair_graph`)
 
@@ -402,7 +402,7 @@ Every test in Milestones 1–4 runs against NumPy in CI's existing `test` job (a
 
 These five decisions should be settled before Milestone 1 starts:
 
-1. **Semantic vs. opaque reshape visibility in `synthesize_adapter`:** Should Tier 2 opaque reshapes (such as bare `reshape((B, H, T, D))` on `(B, T, H*D)`) be omitted when a Tier 1 semantic adapter exists, or returned after Tier 1 adapters? *Proposed default:* return Tier 2 after Tier 1 (ranked by `semantic_class`), so `found[0]` is always semantic while full ambiguity remains visible.
+1. **Semantic vs. opaque reshape visibility in `synthesize_adapter`:** *Decision:* Tier 2 opaque flat reshapes are emitted only when no Tier 1 semantic adapter succeeds, so `zero_copy=True` never surfaces a data-scrambling flat `reshape` when a semantic view pipeline exists.
 2. **Edge-adapter insertions in `repair_graph` by default:** Should `repair_graph` enable `allow_insert=True` by default (ranking `StepEdit` ahead of `EdgeEdit` at equal edit count) or require opting in? *Proposed default:* `allow_insert=True`, because missing transposes or reshapes before `matmul` are common failures and `StepEdit` wins ties.
 3. **Guarded repairs in v1 vs. Milestone 5:** Should `repair_graph` expose `allow_guarded: bool = False` in Milestone 3/4, or stay strictly `Known`-only until Milestone 5? *Proposed default:* stay `Known`-only through Milestone 4 and add `allow_guarded` in Milestone 5.
 4. **Stride-0 `broadcast_to` in `synthesize_adapter`:** Should `synthesize_adapter` stay volume-preserving (`allow_broadcast=False` default) and add `allow_broadcast=True` (using `(1, *) -> (d, 0)`) in Milestone 5, keeping multi-input `concatenate` synthesis separate? *Proposed default:* yes.

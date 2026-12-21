@@ -1131,11 +1131,11 @@ MLX, `result_type` of an array of the type with an array of another:
 
 ### Every public name
 
-The 110 names of `shaperules.__all__`:
+The 118 names of `shaperules.__all__`:
 
 - **Measured** (43): `arg_reduce` (through the grid of `reduce_shape` (`argmax`, `argmin`)), `broadcast`, `broadcast_arrays`, `broadcast_pair` (through the grid of `broadcast`), `broadcast_to`, `can_cast` (through element types), `clip`, `column_stack`, `concatenate`, `cumulative`, `diff`, `dot`, `dstack`, `DTYPES` (through element types), `dtypes` (through element types), `expand_dims`, `hstack`, `index`, `inner`, `like`, `matmul`, `moveaxis`, `outer`, `pad`, `product_dtype` (through element types), `reduce` (through the grid of `reduce_shape` (`sum`, `max`, `mean`)), `reduce_dtype` (through element types), `reduce_shape`, `repeat`, `reshape`, `result_type` (through element types), `searchsorted`, `squeeze`, `stack`, `swapaxes`, `tensordot`, `tile`, `transpose`, `ufunc_dtype` (through element types), `ufunc_dtypes` (through element types), `vecdot`, `vstack`, `where`.
 - **Neutral, with no library behaviour** (46): `ANY`, `ANY_RUN`, `AnyDim`, `as_shape`, `Case`, `Cases`, `cases`, `Condition`, `Dim`, `dim`, `DimLike`, `dims`, `Doubt`, `Edit`, `Facts`, `facts`, `Floor`, `fmt`, `fmt_shape`, `Form`, `forms`, `fresh`, `IntArray`, `is_known`, `Known`, `Mask`, `Outcome`, `parse`, `PolyForm`, `Refusal`, `Refused`, `Repair`, `RuleError`, `Run`, `Shape`, `shape`, `ShapeLike`, `ShapeRefused`, `ShapeUnknown`, `Sizes`, `Split`, `substitute`, `substitute_shape`, `sym`, `Unknown`, `UnsupportedArgument`.
-- **Not measured** (21): `argpartition`, `argwhere`, `Bindings`, `Dialect`, `flatnonzero`, `FoundRule`, `function_shape`, `functions`, `Layout`, `layout`, `library`, `match_pair`, `match_shapes`, `nonzero`, `normalize_axes`, `normalize_axis`, `partition`, `reduce_shape_names`, `repairs`, `requires`, `slice_length`.
+- **Not measured** (29): `Adapter`, `AdapterOp`, `AdapterStep`, `argpartition`, `argwhere`, `Bindings`, `Dialect`, `EdgeEdit`, `flatnonzero`, `FoundRule`, `function_shape`, `functions`, `GraphRepair`, `Layout`, `layout`, `library`, `match_pair`, `match_shapes`, `nonzero`, `normalize_axes`, `normalize_axis`, `partition`, `reduce_shape_names`, `repair_graph`, `repairs`, `requires`, `slice_length`, `StepEdit`, `synthesize_adapter`.
 
 <!-- End of the generated part. -->
 

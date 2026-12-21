@@ -65,11 +65,11 @@ Under the 32-bit mode a 64-bit name is read as JAX reads it, as the 32-bit type,
 
 ## What it answers for
 
-`jax.held` names the rules that answer for JAX: 53 of the 59, every rule whose property tests pass with JAX as the oracle in both modes, the element-type rules, whose tables CI asks of JAX again, and the helpers that return a plain value, such as `normalize_axis`. A rule JAX does not hold answers `Unknown`, with a reason that says why, never an exception:
+`jax.held` names the rules that answer for JAX: 55 of the 61, every rule whose property tests pass with JAX as the oracle in both modes, the element-type rules, whose tables CI asks of JAX again, and the helpers that return a plain value, such as `normalize_axis`. A rule JAX does not hold answers `Unknown`, with a reason that says why, never an exception:
 
 ```python
 >>> len(jax.held)
-53
+55
 >>> print(jax.partition((5,), 2).reason)
 partition does not answer for jax: JAX's kth must be one integer and its axis not None, which NumPy's rule does not ask
 >>> print(jax.slice_length(5, slice(1, None)).reason)

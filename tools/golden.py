@@ -404,6 +404,17 @@ def chain_rules() -> Iterator[Call]:
     yield call("requires", sr.requires, opened)
     view_flat = Chain({"x": ("m", "n")}, [Step("transpose", Ref("x")), Step("reshape", Ref(0), (-1,))])
     yield call("requires", sr.requires, view_flat, no_copy=True)
+    yield call("synthesize_adapter", sr.synthesize_adapter, ("B", "T", "H*D"), expect=("B", "H", "T", "D"))
+    yield call("synthesize_adapter", sr.synthesize_adapter, ("B", "H", "T", "D"), expect=("B", "T", "H*D"))
+    broken_attn = Chain(
+        {"x": ("B", "H", "T", "D"), "w": ("B", "H", "D", "K")},
+        [
+            Step("reduce", Ref("x"), axis=-1, keepdims=False),
+            Step("broadcast", Ref(0), Ref("x")),
+            Step("matmul", Ref(1), Ref("w")),
+        ],
+    )
+    yield call("repair_graph", sr.repair_graph, broken_attn, expect=("B", "H", "T", "K"))
 
 
 def dtype_rules() -> Iterator[Call]:

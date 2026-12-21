@@ -147,6 +147,8 @@ nav:
           - array-api-strict: guide/array-api-strict.md
       - Beyond one answer:
           - Repairs: guide/repairs.md
+          - Adapters: guide/adapters.md
+          - Graph repairs: guide/graph-repairs.md
           - Preconditions: guide/requires.md
           - Matching shapes: guide/matching.md
           - Found rules: guide/found-rules.md
