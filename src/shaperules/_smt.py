@@ -276,6 +276,9 @@ def _solve_unique_impl(
     solver.add(constraints)
     solver.add(eq_constraints)
     verdict = _check(solver, z3)
+    if verdict == "unknown" and constraints and equations:
+        if _solve_unique_cached(equations, (), (), rlimit)[0] == "unsat":
+            return "unsat", ()
     if verdict != "sat":
         return verdict, ()
     if not names:
@@ -348,6 +351,8 @@ def prove_poly(
         raise ValueError(f"unsupported operator: {op!r}")
     verdict = _check(solver, z3)
     if verdict == "unknown":
+        if constraints and prove_poly((), expr, op, rhs, rlimit=rlimit) is True:
+            return True
         return None
     return verdict == "unsat"
 
@@ -414,6 +419,8 @@ def prove_divides(
     solver.pop()
     if never_holds == "unsat":
         return False
+    if constraints and (never_fails == "unknown" or never_holds == "unknown"):
+        return prove_divides((), expr, divisor, rlimit=rlimit)
     return None
 
 
@@ -439,6 +446,8 @@ def prove_condition(stated: Stated, cond: Condition, *, rlimit: int = DEFAULT_RL
     solver.pop()
     if never == "unsat":
         return False
+    if constraints and (always == "unknown" or never == "unknown"):
+        return prove_condition((), cond, rlimit=rlimit)
     return None
 
 
@@ -541,7 +550,19 @@ def joint_unsat(
             if _check(solver, z3) != "sat":
                 return False
     solver.add(constraint_exprs)
-    return _check(solver, z3) == "unsat"
+    verdict = _check(solver, z3)
+    if verdict == "unsat":
+        return True
+    if verdict == "unknown" and stated_exprs:
+        return joint_unsat(
+            constraints,
+            sizes=sizes,
+            stated=(),
+            assume_large=assume_large,
+            fixed_low_names=fixed_low_names,
+            rlimit=rlimit,
+        )
+    return False
 
 
 def find_model(

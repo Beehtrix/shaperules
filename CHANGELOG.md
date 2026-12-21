@@ -2,6 +2,12 @@
 
 All notable changes to shaperules are recorded in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Fixed
+
+- Fall back to the unconditional `stated=()` Z3 query when a proof query with `Facts` hits `unknown` (such as Z3's `rlimit`, [#273](https://github.com/sofeikov/shaperules/issues/273)): adding `Facts(k >= 1)` to `sr.concatenate([("k*n+1", "k*m+1", 0), ("m", "n//2*n", 0)], -1)` perturbed Z3's nonlinear integer search past `DEFAULT_RLIMIT` and lost the `join-mismatch` refusal proven without facts; `joint_unsat`, `prove_poly`, `prove_divides`, `prove_condition`, and `_solve_unique_impl` now preserve unconditional proofs when `stated` triggers `unknown`.
+
 ## 0.20.0 (2026-12-21)
 
 ### Added

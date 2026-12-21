@@ -182,3 +182,25 @@ def test_floor_identity_property(n: int) -> None:
     lhs: Dim = dims.dim("n//2 + (n+1)//2")
     assert dims.equal(lhs, "n")
     assert forms.evaluate(lhs, {"n": n}) == n
+
+
+def test_facts_monotonicity_under_rlimit_fallback() -> None:
+    # Issue #273: adding k >= 1 pushed Z3's NIA search past DEFAULT_RLIMIT (100_000).
+    ops = [("k*n+1", "k*m+1", 0), ("m", "n//2*n", 0)]
+    f = Facts().at_least("k", 1)
+    plain = sr.concatenate(ops, -1)
+    with_facts = sr.concatenate(ops, -1, facts=f)
+    assert isinstance(plain, Refused) and plain.refusal.kind == "join-mismatch"
+    assert isinstance(with_facts, Refused) and with_facts.refusal.kind == "join-mismatch"
+
+    s0 = (dims.dim("k*n+1"), dims.dim("k*m+1"), 0)
+    s1 = (dims.dim("m"), dims.dim("n//2*n"), 0)
+    constraints = (("meet", s0[0], s1[0]), ("meet", s0[1], s1[1]))
+    sizes = (s0[0], s0[1], s1[0], s1[1])
+    assert _smt.joint_unsat(constraints, sizes=sizes, stated=()) is True
+    assert _smt.joint_unsat(constraints, sizes=sizes, stated=f._stated) is True
+
+    # Other proof entry points also preserve unconditional proofs under non-empty stated facts.
+    assert _smt.prove_poly(f._stated, dims.dim("n//2 + (n+1)//2"), "==", dims.dim("n")) is True
+    assert _smt.prove_divides(f._stated, dims.dim("n*n + n"), 2) is True
+    assert _smt.prove_condition(f._stated, compare("n//2 + (n+1)//2", "==", "n")) is True

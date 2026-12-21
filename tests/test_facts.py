@@ -287,6 +287,8 @@ def test_reshape(shape: tuple[str, ...], target: tuple[str | int, ...], f: sr.Fa
 
 @RUNS
 @given(st.lists(shapes(max_rank=3), min_size=1, max_size=3), st.integers(-3, 3), facts())
+# Adding k >= 1 pushed Z3's nonlinear search past rlimit=100_000, losing the refusal without facts (#273).
+@example([("k*n+1", "k*m+1", "0"), ("m", "n//2*n", "0")], -1, sr.Facts().at_least("k", 1))
 def test_concatenate(operands: list[tuple[str, ...]], axis: int, f: sr.Facts) -> None:
     held(lambda **kw: sr.concatenate([seen(s) for s in operands], axis, **kw), f, operands,
          lambda real: np.concatenate([empty(s) for s in real], axis=axis))
