@@ -194,6 +194,13 @@ def test_galois_soundness_self_interfering_broadcast(a: tuple[int, ...], d_out: 
             assert demand_accepts(in_d, env[ref.to])
 
 
+def test_tile_and_repeat_symbolic_divisibility_sound() -> None:
+    env: dict[str | int, sr.Shape] = {"x": (1, 1)}
+    demand = fixed_demand((TOP_SLOT, exact_slot("n")))
+    _check_galois(Step("tile", Ref("x"), 2), env, demand)
+    _check_galois(Step("repeat", Ref("x"), 2, axis=1), env, demand)
+
+
 def test_broadcast_to_demand_with_any() -> None:
     env: dict[str | int, sr.Shape] = {"x": (1, 3)}
     step: Any = Step("broadcast_to", Ref("x"), (2, 3))

@@ -1327,7 +1327,12 @@ def _tile_backward(
         s = out_slots[i]
         if s.kind is SlotKind.EXACT and s.dim is not None:
             quot = exact_div(s.dim, rep)
-            in_slots.append(exact_slot(quot, facts) if quot is not None else BOT_SLOT)
+            if quot is not None:
+                in_slots.append(exact_slot(quot, facts))
+            elif isinstance(s.dim, int):
+                in_slots.append(BOT_SLOT)
+            else:
+                in_slots.append(TOP_SLOT)
         else:
             in_slots.append(TOP_SLOT)
     return [(loc, ref, suffix_demand(in_slots))]
@@ -1360,9 +1365,12 @@ def _repeat_backward(
     s = slots[norm]
     if s.kind is SlotKind.EXACT and s.dim is not None:
         quot = exact_div(s.dim, reps)
-        if quot is None:
+        if quot is not None:
+            slots[norm] = exact_slot(quot, facts)
+        elif isinstance(s.dim, int):
             return [(loc, ref, BOT_DEMAND)]
-        slots[norm] = exact_slot(quot, facts)
+        else:
+            slots[norm] = TOP_SLOT
     else:
         slots[norm] = TOP_SLOT
     return [(loc, ref, fixed_demand(slots, facts=facts))]
