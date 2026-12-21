@@ -1,6 +1,6 @@
 [project]
 name = "shaperules"
-version = "0.19.1"
+version = "0.20.0"
 description = "NumPy's shape and dtype rules as a Python library: the shape and dtype of a call without running it, with symbolic sizes and a Z3 proof layer."
 readme = "README.md"
 license = "MIT"
