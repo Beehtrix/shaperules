@@ -1,6 +1,6 @@
 ---
 title: The shape and dtype of a NumPy, JAX, torch or MLX call, before it runs
-description: shaperules answers with the shape and element type of a NumPy, JAX, torch or MLX call without running it, for every value the sizes can take. Pure Python, no dependencies, checked against each library.
+description: shaperules answers with the shape and element type of a NumPy, JAX, torch or MLX call without running it, for every value the sizes can take. Backed by Z3, checked against each library, with none of them installed.
 hide:
   - navigation
   - toc
@@ -8,21 +8,15 @@ hide:
 
 <div class="sr-hero" markdown>
 
-<p class="sr-eyebrow"><b>●</b> Pure Python, no dependencies, running in this page</p>
+<p class="sr-eyebrow"><b>●</b> Z3-backed proof layer, no NumPy, JAX, torch or MLX required</p>
 
 # The shape and dtype of a call, <span class="sr-accent">before it runs</span>
 
 <p class="sr-lead">shaperules is the shape and dtype rules of NumPy, JAX, torch and MLX as plain functions. Give a rule the shapes of the operands, with names for the sizes you do not know, and its answer is proven for every value the names can take. Nothing is computed, and none of the four is installed.</p>
 
-[Get started](get-started.md){ .md-button .md-button--primary } [Playground](playground.md){ .md-button } [JAX](guide/jax.md){ .md-button } [torch](guide/torch.md){ .md-button } [MLX](guide/mlx.md){ .md-button }
+[Get started](get-started.md){ .md-button .md-button--primary } [JAX](guide/jax.md){ .md-button } [torch](guide/torch.md){ .md-button } [MLX](guide/mlx.md){ .md-button }
 
 </div>
-
-<div id="sr-ask" class="sr-ask"><noscript>The widget that stands here asks a rule of NumPy, JAX, torch and MLX, and needs JavaScript. The examples below give the same answers.</noscript></div>
-
-<!-- sr:ask-data -->
-
-<p class="sr-caption">These answers were computed when the site was built. Change a field and Python loads in your browser, with shaperules as it is at the same commit: it has no dependencies, so all of it runs here. Every example on this site has a Run button that does the same.</p>
 
 ## Sizes can be names
 
@@ -278,6 +272,6 @@ The rules were extracted from [numty](https://github.com/sofeikov/numty), a mypy
 ## Next
 
 - [Get started](get-started.md): install it and ask the first questions.
-- [Playground](playground.md): try it in the browser, with nothing to install.
+- [Get started](get-started.md): install shaperules and ask your first shape and dtype questions.
 - [API reference](reference/api.md): every public function.
 - [Design](internals/design.md): why there are three answers, and what a proof means here.

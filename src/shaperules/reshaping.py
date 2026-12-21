@@ -16,6 +16,7 @@ from ._assemble import (
     checked_first,
     first_doubt,
     forced,
+    joint_unsat,
     meet,
     meet_split,
 )
@@ -164,12 +165,16 @@ def _reshape(operand: Sizes, asked: Sequence[Dim | None], wanted: str) -> Outcom
         if (
             (fixed_rest != rest or not isinstance(rest, int))
             and fixed is not None
-            and at_least(fixed_rest, 1)
             and (isinstance(fixed, AnyDim) or never_negative(fixed))
             and set(names(fixed)) <= {*names(total), *names(rest)}
         ):
             # Only where the facts fix a name of the other sizes, or the other sizes are not an integer.
-            return Known(filled(fixed))
+            if at_least(fixed_rest, 1):
+                return Known(filled(fixed))
+            return with_cases(
+                Unknown(f"reshape: {fmt(rest)} must not be 0 for -1 to have a value", Known(filled(fixed))),
+                [partial(_two_cases, compare, (rest, ">=", 1), Known(filled(fixed)), Refused(mismatch))],
+            )
         if (
             isinstance(fixed_rest, int)
             and fixed_rest != rest
@@ -191,6 +196,14 @@ def _reshape(operand: Sizes, asked: Sequence[Dim | None], wanted: str) -> Outcom
         # Every value of the other sizes is a multiple of one integer that the elements never are: 3 elements
         # into `(n - 1, 2, -1)`.
         return Refused(mismatch)
+    if isinstance(rest, int) and rest > 0:
+        divides = _divides(total, rest, known or Facts())
+        if divides is False:
+            return Refused(mismatch)
+        if divides is True:
+            hole = floordiv(total, rest)
+            if not isinstance(hole, AnyDim) and never_negative(hole):
+                return Known(filled(hole))
     if _a_multiple_of(rest, total):
         # `p` elements into `(2 * p, -1)`: half an element a row. And
         # where `p` is 0 the other sizes multiply to 0, so -1 has no one
@@ -826,20 +839,27 @@ def _never_all(
         named = [d for d in dict.fromkeys(column) if not isinstance(d, AnyDim)]
         equations += [(axis, axis, named[0], d) for d in named[1:]]
     values = forced(equations)
-    if not values:
-        return None
-    for axis, _, a, b in equations:
-        if unequal(substitute(a, values), substitute(b, values)):
-            return axis, a, b, ", ".join(f"{name} = {value}" for name, value in values.items())
+    if values:
+        for axis, _, a, b in equations:
+            if unequal(substitute(a, values), substitute(b, values)):
+                return axis, a, b, ", ".join(f"{name} = {value}" for name, value in values.items())
+    if len(equations) >= 2:
+        constraints = [
+            ("meet", a, b) for _, _, a, b in equations if not isinstance(a, AnyDim) and not isinstance(b, AnyDim)
+        ]
+        all_sizes = [d for _, column in columns for d in column if not isinstance(d, AnyDim)]
+        if joint_unsat(constraints, sizes=all_sizes, facts=ACTIVE.get()):
+            axis, _, a, b = equations[-1]
+            return axis, a, b, ""
     return None
 
 
 def _join_never(listing: str, axis: int, a: Dim, b: Dim, given: str) -> Refused:
     """`concatenate`'s refusal where the sizes of the axes not joined fit no value of the names at once."""
+    detail = f", once the other axes make {given}" if given else ", as the axes cannot all agree at once"
     return refused(
         "join-mismatch",
-        f"concatenate: shapes {listing} differ at axis {axis}, which is not the axis joined, once the other axes "
-        f"make {given}",
+        f"concatenate: shapes {listing} differ at axis {axis}, which is not the axis joined{detail}",
         axis=axis,
         sizes=(a, b),
     )
@@ -847,10 +867,10 @@ def _join_never(listing: str, axis: int, a: Dim, b: Dim, given: str) -> Refused:
 
 def _stack_never(listing: str, axis: int, a: Dim, b: Dim, given: str) -> Refused:
     """`stack`'s refusal where the sizes of the shapes fit no value of the names at once."""
+    detail = f"once the other axes make {given}" if given else "the axes cannot all agree at once"
     return refused(
         "stack-mismatch",
-        f"stack: all arrays must have one shape: {listing}; they differ at axis {axis} once the other axes make "
-        f"{given}",
+        f"stack: all arrays must have one shape: {listing}; they differ at axis {axis} {detail}",
         axis=axis,
         sizes=(a, b),
     )

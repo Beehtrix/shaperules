@@ -749,6 +749,25 @@ def _read(value: DimLike | int) -> Dim | int:
     return dim_or_int(value)
 
 
+def _has_floor(form: PolyForm) -> bool:
+    return any(isinstance(a, forms.Floor) for mono, _ in form.terms for a in mono)
+
+
+def _needs_smt(expr: Dim | int, known: Facts | None, *, check_frobenius: bool = False) -> bool:
+    if not isinstance(expr, PolyForm):
+        return False
+    for mono, _ in expr.terms:
+        if len(mono) > 1 or any(isinstance(a, forms.Floor) for a in mono):
+            return True
+    if known is not None and known._complex_names and any(n in known._complex_names for n in forms.names(expr)):
+        return True
+    if check_frobenius:
+        from . import _smt
+
+        return _smt.frobenius_candidate(expr)
+    return False
+
+
 def equal(a: DimLike, b: DimLike, facts: Facts | None = None) -> bool:
     """Whether two sizes are equal for every assignment of their names.
 
@@ -771,14 +790,25 @@ def equal(a: DimLike, b: DimLike, facts: Facts | None = None) -> bool:
         return False
     if a == b:
         return True
+    diff = _difference(a, b)
     if known is None:
+        if isinstance(diff, PolyForm) and _has_floor(diff):
+            from . import _smt
+
+            return _smt.prove_poly((), diff, "==", 0) is True
         return False
-    if known.bounds(_difference(a, b)) == (0, 0):
+    if known.bounds(diff) == (0, 0):
         return True
     # The bounds of a difference can be looser than those of each side:
     # the facts pin both to one value.
     low, high = known.bounds(a)
-    return low is not None and low == high and known.bounds(b) == (low, high)
+    if low is not None and low == high and known.bounds(b) == (low, high):
+        return True
+    if _needs_smt(diff, known):
+        from . import _smt
+
+        return _smt.prove_poly(known._stated, diff, "==", 0) is True
+    return False
 
 
 def unequal(a: DimLike, b: DimLike, facts: Facts | None = None) -> bool:
@@ -837,9 +867,15 @@ def unequal(a: DimLike, b: DimLike, facts: Facts | None = None) -> bool:
                 if const % coeff == 0 and -const // coeff in known._excluded.get(name, ()):
                     return True
     (low_a, high_a), (low_b, high_b) = known.bounds(a), known.bounds(b)
-    return (high_a is not None and low_b is not None and high_a < low_b) or (
+    if (high_a is not None and low_b is not None and high_a < low_b) or (
         high_b is not None and low_a is not None and high_b < low_a
-    )
+    ):
+        return True
+    if _needs_smt(diff, known, check_frobenius=True):
+        from . import _smt
+
+        return _smt.prove_poly(known._stated, diff, "!=", 0) is True
+    return False
 
 
 def can_be(value: DimLike, target: int, facts: Facts | None = None) -> bool:
@@ -889,6 +925,12 @@ def can_be(value: DimLike, target: int, facts: Facts | None = None) -> bool:
             step = known._step(value)
             if step > 1 and (target - forms.constant(value)) % step != 0:
                 return False
+    diff = _difference(value, target)
+    if _needs_smt(diff, known, check_frobenius=True):
+        from . import _smt
+
+        if _smt.prove_poly(known._stated if known is not None else (), diff, "!=", 0) is True:
+            return False
     return True
 
 
@@ -922,7 +964,13 @@ def at_least(value: DimLike, bound: int, facts: Facts | None = None) -> bool:
     if isinstance(value, int):
         return value >= bound
     low = bounds(value, known)[0]
-    return low is not None and low >= bound
+    if low is not None and low >= bound:
+        return True
+    if _needs_smt(value, known):
+        from . import _smt
+
+        return _smt.prove_poly(known._stated if known is not None else (), value, ">=", bound) is True
+    return False
 
 
 def at_most(value: DimLike, bound: int, facts: Facts | None = None) -> bool:
@@ -949,7 +997,13 @@ def at_most(value: DimLike, bound: int, facts: Facts | None = None) -> bool:
     if isinstance(value, int):
         return value <= bound
     high = bounds(value, known)[1]
-    return high is not None and high <= bound
+    if high is not None and high <= bound:
+        return True
+    if _needs_smt(value, known):
+        from . import _smt
+
+        return _smt.prove_poly(known._stated if known is not None else (), value, "<=", bound) is True
+    return False
 
 
 def never_negative(value: DimLike | int, facts: Facts | None = None) -> bool:
@@ -989,7 +1043,13 @@ def never_negative(value: DimLike | int, facts: Facts | None = None) -> bool:
     if isinstance(value, int):
         return value >= 0
     low = bounds(value, known)[0]
-    return (low is not None and low >= 0) or _never_negative_shifted(value, known)
+    if (low is not None and low >= 0) or _never_negative_shifted(value, known):
+        return True
+    if _needs_smt(value, known):
+        from . import _smt
+
+        return _smt.prove_poly(known._stated if known is not None else (), value, ">=", 0) is True
+    return False
 
 
 def never_positive(value: DimLike | int, facts: Facts | None = None) -> bool:
@@ -1018,7 +1078,13 @@ def never_positive(value: DimLike | int, facts: Facts | None = None) -> bool:
     if isinstance(value, int):
         return value <= 0
     high = bounds(value, known)[1]
-    return (high is not None and high <= 0) or _never_negative_shifted(forms.neg(value), known)
+    if (high is not None and high <= 0) or _never_negative_shifted(forms.neg(value), known):
+        return True
+    if _needs_smt(value, known):
+        from . import _smt
+
+        return _smt.prove_poly(known._stated if known is not None else (), value, "<=", 0) is True
+    return False
 
 
 def _never_negative_shifted(value: PolyForm, known: Facts | None) -> bool:

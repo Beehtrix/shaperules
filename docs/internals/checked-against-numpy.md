@@ -167,7 +167,7 @@ On a push to `main`, CI runs the whole suite on these combinations. A pull reque
 
 NumPy 2.1 is the oldest version the tables describe, and the same tables have to agree with every version after it. NumPy 2.0 is left out for one difference the table test found on its first run in CI: there `np.floor`, `np.ceil` and `np.trunc` of an integer or boolean array return a float array, and from 2.1 on they return the array's own type.
 
-A separate job builds the wheel and installs it into an environment with no NumPy. It checks that importing shaperules does not import NumPy, then asks it a few questions: a `matmul` shape, a `result_type` and the found rule of `numpy.kron`. That is the check behind "no dependencies".
+A separate job builds the wheel and installs it into an environment with no NumPy. It checks that importing shaperules does not import NumPy, then asks it a few questions: a `matmul` shape, a `result_type` and the found rule of `numpy.kron`. That is the check behind "no NumPy installed".
 
 CI also runs `ruff` and `mypy --strict` on the package. The jobs that hold the rules against other libraries, the `libraries` comparison and the profile and property tests of JAX and of torch, are described in [Other libraries: measured](other-libraries.md) and [Development](../contributing.md#compare-with-torch-and-jax).
 

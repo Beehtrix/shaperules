@@ -138,8 +138,11 @@ def match_shapes(
 
     The operands are read in order, each axis from the first, and every
     formula left waiting is tried again once a name is bound, until no
-    name is. A formula over a product of names, or a division, is never
-    solved: its names must be bound by other axes.
+    name is. Any waiting axes that remain are solved jointly with Z3:
+    a system with no solution is refused, and names forced to one
+    unique integer are bound and propagation resumes. If `facts` are
+    given and axes still wait, Z3 solves the remaining axes together
+    with the facts, binding only names that appear in the patterns.
 
     Args:
         patterns: The symbolic shape of each operand, by name, as
@@ -232,30 +235,97 @@ def match_shapes(
             if step == _WAIT:
                 waiting.append(item)
 
-    bound = True
-    while waiting and bound:
-        bound = False
-        left = []
-        for item in waiting:
-            step = _step(item, sizes, origin)
-            if isinstance(step, Refused):
-                return step
-            if step == _WAIT:
-                left.append(item)
-            bound = bound or step == _BOUND
-        waiting = left
+    def _drain() -> Refused | None:
+        nonlocal waiting
+        bound = True
+        while waiting and bound:
+            bound = False
+            left = []
+            for item in waiting:
+                step = _step(item, sizes, origin)
+                if isinstance(step, Refused):
+                    return step
+                if step == _WAIT:
+                    left.append(item)
+                bound = bound or step == _BOUND
+            waiting = left
+        return None
+
+    drained = _drain()
+    if drained is not None:
+        return drained
 
     if waiting:
         clash = _clash(waiting, sizes, origin)
         if clash is not None:
             return clash
+        solved = _smt_solve(waiting, sizes, origin)
+        if isinstance(solved, Refused):
+            return solved
+        if solved:
+            drained = _drain()
+            if drained is not None:
+                return drained
     if facts is not None:
         broken = _broken(facts, sizes, origin, runs, run_origin)
         if broken is not None:
             return broken
+        if waiting:
+            solved = _smt_solve(waiting, sizes, origin, facts=facts)
+            if isinstance(solved, Refused):
+                return solved
+            if solved:
+                drained = _drain()
+                if drained is not None:
+                    return drained
+                broken = _broken(facts, sizes, origin, runs, run_origin)
+                if broken is not None:
+                    return broken
     if waiting:
         return Unknown(_open(waiting, sizes))
     return Known(Bindings(sizes, runs))
+
+
+def _smt_solve(
+    waiting: list[_Axis],
+    sizes: dict[str, int],
+    origin: dict[str, str],
+    *,
+    facts: Facts | None = None,
+) -> Refused | bool:
+    """Solve waiting axes (optionally with `facts`) via Z3; bind uniquely pinned pattern names."""
+    from . import _smt
+
+    eqs: list[tuple[Dim | int, Dim | int]] = []
+    free_names: set[str] = set()
+    by_name: dict[str, list[str]] = {}
+    for item in waiting:
+        rest = forms.substitute(item.size, sizes)
+        eqs.append((rest, item.actual))
+        for n in forms.names(rest):
+            if n not in sizes:
+                free_names.add(n)
+                by_name.setdefault(n, []).append(item.where)
+    stated = facts._stated if facts is not None else ()
+    if facts is not None:
+        # Constrain already-bound names in Z3 as well so facts linking them to free names apply.
+        for name, value in sizes.items():
+            eqs.append((forms.atom(name), value))
+    verdict, pinned = _smt.solve_unique(eqs, free_names, stated=stated)
+    if verdict == "unsat":
+        axes = "; ".join(
+            f"{item.where}: {item.actual} = {fmt(normalize(forms.substitute(item.size, sizes)))}" for item in waiting
+        )
+        if facts is not None:
+            return refused("match-facts", f"no sizes satisfy {axes} and {facts!r}")
+        return refused("match-size", f"no sizes satisfy {axes}")
+    if not pinned:
+        return False
+    for name, value in pinned.items():
+        sizes[name] = value
+        where = ", ".join(dict.fromkeys(by_name[name]))
+        origin[name] = where if facts is None else f"{where} and facts"
+    return True
 
 
 def _step(item: _Axis, sizes: dict[str, int], origin: dict[str, str]) -> Refused | str:

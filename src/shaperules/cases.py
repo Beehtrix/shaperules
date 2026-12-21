@@ -297,11 +297,19 @@ class Compare(Condition):
         if self.op in ("==", "!="):
             same = True if equal(a, b, known) else False if unequal(a, b, known) else None
             return same if same is None or self.op == "==" else not same
-        low, high = known.bounds(_difference(a, b) if self.op == ">=" else _difference(b, a))
+        diff = _difference(a, b) if self.op == ">=" else _difference(b, a)
+        low, high = known.bounds(diff)
         if low is not None and low >= 0:
             return True
         if high is not None and high < 0:
             return False
+        if _needs_smt(diff, known):
+            from . import _smt
+
+            if _smt.prove_poly(known._stated, diff, ">=", 0) is True:
+                return True
+            if _smt.prove_poly(known._stated, diff, "<", 0) is True:
+                return False
         return None
 
     def as_facts(self, facts: Facts | None = None) -> Facts | None:
@@ -470,6 +478,10 @@ class AllOf(Condition):
             return True
         if known._high and len(self.parts) > 1 and _range_empty(self.parts, known):
             return False
+        if len(self.parts) > 1 and _cond_needs_smt(self, known):
+            from . import _smt
+
+            return _smt.prove_condition(known._stated, self)
         return None
 
     def as_facts(self, facts: Facts | None = None) -> Facts | None:
@@ -544,6 +556,10 @@ class AnyOf(Condition):
             return False
         if known._high and len(self.parts) > 1 and _range_empty(tuple(negate(p) for p in self.parts), known):
             return True
+        if len(self.parts) > 1 and _cond_needs_smt(self, known):
+            from . import _smt
+
+            return _smt.prove_condition(known._stated, self)
         return None
 
     def as_facts(self, facts: Facts | None = None) -> Facts | None:
@@ -916,7 +932,49 @@ def _divides(size: Dim | int, divisor: int, facts: Facts) -> bool | None:
     low, high = facts.bounds(size)
     if low is not None and low == high:
         return low % divisor == 0
+    if _needs_smt(size, facts):
+        from . import _smt
+
+        return _smt.prove_divides(facts._stated, size, divisor)
     return None
+
+
+def _needs_smt(expr: Dim | int, facts: Facts) -> bool:
+    if not isinstance(expr, PolyForm):
+        return False
+    for mono, _ in expr.terms:
+        if len(mono) > 1 or any(isinstance(a, forms.Floor) for a in mono):
+            return True
+    return bool(facts._complex_names) and any(n in facts._complex_names for n in forms.names(expr))
+
+
+def _cond_needs_smt(condition: Condition, facts: Facts) -> bool:
+    stack: list[Condition] = [condition]
+    seen_vars: set[str] = set()
+    shared = False
+    while stack:
+        item = stack.pop()
+        if isinstance(item, (AllOf, AnyOf)):
+            stack.extend(item.parts)
+        elif isinstance(item, Divides):
+            if _needs_smt(item.size, facts):
+                return True
+            if isinstance(item.size, PolyForm):
+                for n in forms.names(item.size):
+                    if n in seen_vars:
+                        shared = True
+                    seen_vars.add(n)
+        elif isinstance(item, Compare):
+            if _needs_smt(item.left, facts) or _needs_smt(item.right, facts):
+                return True
+            part_vars: set[str] = set()
+            for side in (item.left, item.right):
+                if isinstance(side, PolyForm):
+                    part_vars.update(forms.names(side))
+            if seen_vars & part_vars:
+                shared = True
+            seen_vars.update(part_vars)
+    return shared and (bool(facts._stated) or isinstance(condition, (AllOf, AnyOf)))
 
 
 def _plain_step(size: PolyForm) -> int:
@@ -1254,6 +1312,12 @@ def _reduce(condition: Condition, facts: Facts) -> Condition:
                 and _range_empty(tuple(negate(p) for p in reduced.parts), facts)
             ):
                 return TRUE
+        if isinstance(reduced, (AllOf, AnyOf)) and len(reduced.parts) > 1 and _cond_needs_smt(reduced, facts):
+            from . import _smt
+
+            verdict = _smt.prove_condition(facts._stated, reduced)
+            if verdict is not None:
+                return TRUE if verdict else FALSE
         return reduced
     verdict = condition.under(facts)
     if verdict is not None:

@@ -30,7 +30,7 @@ To take the table again:
 uv run python tools/benchmark.py
 ```
 
-The timings vary by a few tenths of a microsecond from run to run. The library is pure Python, and there is no compiled core.
+The timings vary by a few tenths of a microsecond from run to run. The common Tier 1 paths are pure Python; Z3 runs only when Tier 1 cannot decide.
 
 ## Repairs
 

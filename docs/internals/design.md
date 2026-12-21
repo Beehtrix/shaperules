@@ -216,9 +216,9 @@ A Python int can make NumPy raise by its value, so for each ufunc and each place
 
 The element types of reductions are tables for the same reason. `np.sum` of `int8` is `int64`, and `np.mean` of `int8` is `float64`. These come from the reduction's own code and not from a promotion rule.
 
-## No dependencies
+## No array-library dependencies
 
-The package depends on nothing, NumPy included. It can be installed next to any NumPy 2, or with no NumPy at all. A checker that reads source code does not need the library it reasons about.
+The package depends on `z3-solver` for its integer SMT proof layer, and on no array library (NumPy included). It can be installed next to any NumPy 2, or with no NumPy at all. A checker that reads source code does not need the library it reasons about.
 
 NumPy objects are still accepted where they are convenient. A dtype or a scalar type is read by its name, and a NumPy integer is read as a size, both without importing NumPy.
 

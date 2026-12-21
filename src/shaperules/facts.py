@@ -108,7 +108,17 @@ class Facts:
     A name with no fact may be any size, as without facts.
     """
 
-    __slots__ = ("_stated", "_low", "_high", "_within", "_rank", "_fixed", "_excluded", "_divisors")
+    __slots__ = (
+        "_stated",
+        "_low",
+        "_high",
+        "_within",
+        "_rank",
+        "_fixed",
+        "_excluded",
+        "_divisors",
+        "_complex_names",
+    )
 
     _stated: tuple[tuple[str, str, Dim], ...]
     _low: dict[str, int]
@@ -118,6 +128,7 @@ class Facts:
     _fixed: dict[str, int | PolyForm]
     _excluded: dict[str, frozenset[int]]
     _divisors: dict[str, int]
+    _complex_names: frozenset[str]
 
     def __init__(self) -> None:
         self._set(())
@@ -150,6 +161,7 @@ class Facts:
                 if kept:
                     pruned_excluded[who] = kept
         pruned_divisors = {who: d for who, d in divisors.items() if d > 1}
+        complex_names = _complex_names(sizes, within, equations, pruned_excluded, pruned_divisors)
         rank: dict[str, int] = {}
         for who, relation, bound in stated:
             if relation == _RANK:
@@ -163,6 +175,7 @@ class Facts:
         object.__setattr__(self, "_fixed", fixed)
         object.__setattr__(self, "_excluded", pruned_excluded)
         object.__setattr__(self, "_divisors", pruned_divisors)
+        object.__setattr__(self, "_complex_names", complex_names)
         for who in dict.fromkeys(who for who, _ in within) if fixed else ():
             # `_derive` found each name's bounds as the rules read them, but over the facts as stated:
             # once the fixed names are written as their values, a bound may cancel further.
@@ -775,7 +788,109 @@ def _derive(
         raise Contradiction("the facts contradict each other: the bounds they imply never settle")
     for diff in unsolved:
         _check_zero(diff, low, high, divisors)
+    has_non_int_within = any(isinstance(b, PolyForm) for _, b in within)
+    needs_smt_check = (
+        bool(unsolved)
+        or len(equations) >= 2
+        or (
+            bool(equations)
+            and (
+                bool(divisors)
+                or bool(excluded)
+                or any(forms.as_name(b) is None for _, b in within if isinstance(b, PolyForm))
+            )
+        )
+        or (
+            has_non_int_within
+            and (
+                len(within) >= 3
+                or bool(excluded)
+                or bool(divisors)
+                or any(_has_floor(b) for _, b in within if isinstance(b, PolyForm))
+            )
+        )
+        or (
+            bool(raw_equations)
+            and any(_has_floor(b) or any(len(m) > 1 for m, _ in b.terms) for _, b in raw_equations)
+        )
+    )
+    if needs_smt_check:
+        from . import _smt
+
+        candidates: set[str] = set()
+        for diff in unsolved:
+            candidates.update(forms.names(diff))
+        for who, expr in equations:
+            candidates.add(who)
+            candidates.update(forms.names(expr))
+        for who, expr in raw_equations:
+            candidates.add(who)
+            candidates.update(forms.names(expr))
+        if has_non_int_within and (len(within) >= 3 or bool(excluded) or bool(divisors)):
+            for who, bound in within:
+                if isinstance(bound, PolyForm):
+                    candidates.add(who)
+                    candidates.update(forms.names(bound))
+        open_candidates = [n for n in candidates if low.get(n, 0) != high.get(n)]
+        if open_candidates:
+            verdict, pinned = _smt.unique_from_stated(stated, open_candidates)
+            if verdict == "unsat":
+                raise Contradiction("the facts contradict each other")
+            if pinned:
+                for who, val in pinned.items():
+                    low[who] = max(low.get(who, 0), val)
+                    high[who] = min(high.get(who, val), val)
+                if excluded or divisors:
+                    _tighten_discrete(low, high, excluded, divisors)
+                _check(low, high)
+        elif _smt.check_stated_sat(stated) is False:
+            raise Contradiction("the facts contradict each other")
     return low, high, tuple(within), excluded, divisors, tuple(equations)
+
+
+def _complex_names(
+    sizes: tuple[tuple[str, str, Dim], ...],
+    within: tuple[tuple[str, Dim], ...],
+    equations: tuple[tuple[str, PolyForm], ...],
+    excluded: Mapping[str, frozenset[int]],
+    divisors: Mapping[str, int],
+) -> frozenset[str]:
+    """Names coupled through equations, non-int inequalities, exclusions, or divisors."""
+    seeds: set[str] = set(excluded) | set(divisors)
+    adj: dict[str, set[str]] = {}
+    for who, relation, bound in sizes:
+        if relation == "==" and isinstance(bound, PolyForm):
+            group = [who, *forms.names(bound)]
+            seeds.update(group)
+            for a in group:
+                adj.setdefault(a, set()).update(group)
+        elif relation == "<=" and isinstance(bound, PolyForm):
+            group = [who, *forms.names(bound)]
+            seeds.update(group)
+            for a in group:
+                adj.setdefault(a, set()).update(group)
+    for who, expr in equations:
+        group = [who, *forms.names(expr)]
+        seeds.update(group)
+        for a in group:
+            adj.setdefault(a, set()).update(group)
+    for who, bound in within:
+        if isinstance(bound, PolyForm):
+            group = [who, *forms.names(bound)]
+            seeds.update(group)
+            for a in group:
+                adj.setdefault(a, set()).update(group)
+    if not seeds:
+        return frozenset()
+    visited = set(seeds)
+    stack = list(seeds)
+    while stack:
+        cur = stack.pop()
+        for nxt in adj.get(cur, ()):
+            if nxt not in visited:
+                visited.add(nxt)
+                stack.append(nxt)
+    return frozenset(visited)
 
 
 def _reduce_equations(

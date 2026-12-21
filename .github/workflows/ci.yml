@@ -890,7 +890,7 @@ jobs:
           key: ${{ fromJSON(needs.plan.outputs.light).strict_by_value }}
 
   wheel:
-    # The wheel is pure Python with no dependencies: it must install and
+    # The wheel depends only on z3-solver: it must install and
     # answer in an environment that has no NumPy at all.
     name: wheel (no NumPy installed)
     runs-on: ubuntu-latest

@@ -138,7 +138,7 @@ It does not use that the rule is right, nor how it works. It does not use the si
 
 ## A solver instead
 
-The other route is a specification of each NumPy function, and a proof of each rule against it by an SMT solver or in Lean. That would cover what the grid leaves out: equalities between products, the cases of an `Unknown`, and facts. It would also move the trust from NumPy to the specification, which is longer than a line of comparisons and is not NumPy. The grid adds no dependency and keeps NumPy as the reference.
+The other route is a specification of each NumPy function, and a proof of each rule against it by an SMT solver or in Lean. That would cover what the grid leaves out: equalities between products, the cases of an `Unknown`, and facts. It would also move the trust from NumPy to the specification, which is longer than a line of comparisons and is not NumPy. The grid keeps NumPy as the reference. (shaperules does use Z3 inside its size proof layer, not to replace NumPy as the oracle.)
 
 ## The pieces the small sizes never enter
 

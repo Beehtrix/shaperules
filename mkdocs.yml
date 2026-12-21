@@ -1,5 +1,5 @@
 site_name: shaperules
-site_description: The shape and dtype of a NumPy, JAX, torch or MLX call before it runs. Symbolic sizes, three answers, pure Python with no dependencies.
+site_description: The shape and dtype of a NumPy, JAX, torch or MLX call before it runs. Symbolic sizes, three answers, backed by Z3 without installing NumPy, JAX, torch or MLX.
 site_url: https://sofeikov.github.io/shaperules/
 repo_url: https://github.com/sofeikov/shaperules
 repo_name: sofeikov/shaperules
@@ -47,15 +47,11 @@ theme:
     - content.tabs.link
     - content.action.edit
 
-# The site's own style, the live examples and the mathematics. The examples run shaperules in
-# the reader's browser on Pyodide, which javascripts/shaperules-live.js loads from a CDN the first
-# time a reader asks for it and never before. tools/docs_hooks.py puts the source in the site for
-# it. javascripts/math.js typesets the `$...$` and `$$...$$` of a page with KaTeX, which it loads
-# from a CDN only on a page that has some.
+# The site's own style and the mathematics. javascripts/math.js typesets the `$...$` and `$$...$$`
+# of a page with KaTeX, which it loads from a CDN only on a page that has some.
 extra_css:
   - stylesheets/extra.css
 extra_javascript:
-  - javascripts/shaperules-live.js
   - javascripts/math.js
 
 hooks:
@@ -129,7 +125,6 @@ markdown_extensions:
 nav:
   - Home: index.md
   - Get started: get-started.md
-  - Playground: playground.md
   - Guide:
       - The ideas:
           - Sizes: guide/sizes.md
@@ -174,6 +169,7 @@ nav:
           - Operators and 0-d operands: internals/operators-design.md
           - Supported arguments: internals/supported-arguments-design.md
           - Algebraic graph repair and adapters: internals/graph-repair-design.md
+          - SMT solver: internals/smt-solver-design.md
       - The project:
           - Limitations and roadmap: internals/limitations.md
           - Development: contributing.md

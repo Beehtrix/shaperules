@@ -2,13 +2,12 @@
 
 <p align="center">
   <b>The shape and dtype of a NumPy, JAX, torch or MLX call, before it runs.</b><br>
-  Answers that hold for every <code>n</code>, not only the one you tested. Pure Python, no dependencies.
+  Answers that hold for every <code>n</code>, not only the one you tested. Backed by Z3, no NumPy, JAX, torch or MLX required.
 </p>
 
 <p align="center">
   <a href="https://sofeikov.github.io/shaperules/"><b>Documentation</b></a> ·
   <a href="https://sofeikov.github.io/shaperules/get-started/">Get started</a> ·
-  <a href="https://sofeikov.github.io/shaperules/playground/">Playground</a> ·
   <a href="https://sofeikov.github.io/shaperules/guide/jax/">JAX</a> ·
   <a href="https://sofeikov.github.io/shaperules/guide/torch/">torch</a> ·
   <a href="https://sofeikov.github.io/shaperules/guide/mlx/">MLX</a> ·
@@ -20,7 +19,7 @@
   <a href="https://github.com/sofeikov/shaperules/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/sofeikov/shaperules/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://pypi.org/project/shaperules/"><img alt="PyPI" src="https://img.shields.io/pypi/v/shaperules"></a>
   <img alt="Python 3.11+" src="https://img.shields.io/badge/python-3.11%2B-blue">
-  <img alt="No dependencies" src="https://img.shields.io/badge/dependencies-none-blue">
+  <img alt="z3-solver" src="https://img.shields.io/badge/solver-Z3-blue">
   <img alt="MIT licence" src="https://img.shields.io/badge/license-MIT-green">
 </p>
 
@@ -74,7 +73,7 @@ pip install shaperules
 uv add shaperules
 ```
 
-It needs Python 3.11 or later and installs nothing else. To try it with nothing installed at all, the [playground](https://sofeikov.github.io/shaperules/playground/) runs the rules in the browser.
+It needs Python 3.11 or later and installs `z3-solver`. NumPy, JAX, torch and MLX do not need to be installed.
 
 ## Who it is for
 
