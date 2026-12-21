@@ -171,6 +171,7 @@ nav:
           - Algebraic graph repair and adapters: internals/graph-repair-design.md
           - SMT solver: internals/smt-solver-design.md
           - Pairwise not_equal and matmul runs: internals/facts-neq-matmul-runs-design.md
+          - Layout Diophantine solver: internals/diophantine-solver-design.md
       - The project:
           - Limitations and roadmap: internals/limitations.md
           - Development: contributing.md
