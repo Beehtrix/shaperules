@@ -98,6 +98,10 @@ def test_reshape_smt_divisibility_and_fixed_fallthrough() -> None:
     assert dims.equal(even.value[0], 2)
     assert dims.equal(even.value[1], "(n*n + n)//2")
 
+    even_four = sr.reshape(("n+1", "2*n"), (2, 2, -1))
+    assert isinstance(even_four, Known)
+    assert dims.equal(even_four.value[2], "(n*n + n)//2")
+
     odd_never = sr.reshape(("2*n + 1", "2*m + 1"), (2, -1))
     assert isinstance(odd_never, Refused)
     assert odd_never.refusal.kind == "reshape-size"

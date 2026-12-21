@@ -13,9 +13,11 @@ never alias.
 """
 from __future__ import annotations
 
+import itertools
 import threading
 from collections.abc import Iterable, Sequence
 from functools import lru_cache
+from math import gcd
 from typing import TYPE_CHECKING, Any, Literal
 
 from . import forms
@@ -350,6 +352,26 @@ def prove_poly(
     return verdict == "unsat"
 
 
+def _poly_divides_residues(form: PolyForm, divisor: int) -> bool | None:
+    """Exact, platform-independent divisibility check for a floor-free polynomial over all non-negative ints."""
+    if has_floor(form):
+        return None
+    names = forms.names(form)
+    if not names or divisor ** len(names) > 64:
+        return None
+    saw_zero = False
+    saw_nonzero = False
+    for values in itertools.product(range(divisor), repeat=len(names)):
+        rem = forms.evaluate(form, dict(zip(names, values, strict=True))) % divisor
+        if rem == 0:
+            saw_zero = True
+        else:
+            saw_nonzero = True
+        if saw_zero and saw_nonzero:
+            return None
+    return saw_zero
+
+
 @lru_cache(maxsize=2048)
 def prove_divides(
     stated: Stated, expr: Dim | int, divisor: int, *, rlimit: int = DEFAULT_RLIMIT
@@ -357,6 +379,22 @@ def prove_divides(
     """Return True if `divisor` always divides `expr`, False if never, None otherwise."""
     if _is_any(expr):
         return None
+    if isinstance(expr, int):
+        return expr % divisor == 0
+    if divisor == 1:
+        return True
+    assert isinstance(expr, PolyForm)
+    # Reduce by any factor shared across all coefficients and the divisor (e.g. `2*n*n + 2*n` mod 4 -> `n*n + n` mod 2).
+    common = gcd(divisor, *(abs(coeff) for _, coeff in expr.terms))
+    if common > 1:
+        divisor //= common
+        if divisor == 1:
+            return True
+        expr = PolyForm(tuple((mono, coeff // common) for mono, coeff in expr.terms))
+    # Unconditional residue check is exact, fast, and deterministic across Z3 platform builds.
+    unconditional = _poly_divides_residues(expr, divisor)
+    if unconditional is not None:
+        return unconditional
     z3, ctx = _z3()
     env = _Env(z3, ctx)
     solver = _new_solver(z3, ctx, rlimit)
