@@ -33,11 +33,11 @@ Translating torch's spelling to NumPy's is the caller's work, as is reading a Nu
 
 ## What it answers for
 
-`torch.held` names the rules that answer for torch: 51 of the 59, every rule whose property tests pass with torch as the oracle, the element-type rules, whose tables CI asks of torch again, and the helpers that return a plain value, such as `normalize_axis`. A rule torch does not hold answers `Unknown`, with a reason that says why, never an exception:
+`torch.held` names the rules that answer for torch: 53 of the 61, every rule whose property tests pass with torch as the oracle, the element-type rules, whose tables CI asks of torch again, and the helpers that return a plain value, such as `normalize_axis`. A rule torch does not hold answers `Unknown`, with a reason that says why, never an exception:
 
 ```python
 >>> len(torch.held)
-51
+53
 >>> print(torch.partition((5,), 2).reason)
 partition does not answer for torch: torch has no partition
 >>> print(torch.slice_length(5, slice(1, None)).reason)

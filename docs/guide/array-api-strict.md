@@ -42,11 +42,11 @@ Each rule keeps NumPy's name and arguments. The answer is what the standard's co
 
 ## What it answers for
 
-`strict.held` names the rules that answer for array-api-strict: 42 of the 59, every rule whose property tests pass with array-api-strict as the oracle, the element-type rules, whose tables CI asks of array-api-strict again, and the helpers that return a plain value, such as `normalize_axis`. A rule it does not hold answers `Unknown`, with a reason that says why, never an exception:
+`strict.held` names the rules that answer for array-api-strict: 44 of the 61, every rule whose property tests pass with array-api-strict as the oracle, the element-type rules, whose tables CI asks of array-api-strict again, and the helpers that return a plain value, such as `normalize_axis`. A rule it does not hold answers `Unknown`, with a reason that says why, never an exception:
 
 ```python
 >>> len(strict.held)
-42
+44
 >>> print(strict.dot((3,), (3,)).reason)
 dot does not answer for array-api-strict: the Array API has no dot
 >>> print(strict.pad((3,), 1).reason)

@@ -30,11 +30,11 @@ Each rule keeps NumPy's name and arguments, and MLX keeps most of them too, `axi
 
 ## What it answers for
 
-`mlx.held` names the rules that answer for MLX: 45 of the 59, every rule whose property tests pass with MLX as the oracle, the element-type rules, whose tables CI asks of MLX again, and the helpers that return a plain value, such as `normalize_axis`. A rule MLX does not hold answers `Unknown`, with a reason that says why, never an exception:
+`mlx.held` names the rules that answer for MLX: 47 of the 61, every rule whose property tests pass with MLX as the oracle, the element-type rules, whose tables CI asks of MLX again, and the helpers that return a plain value, such as `normalize_axis`. A rule MLX does not hold answers `Unknown`, with a reason that says why, never an exception:
 
 ```python
 >>> len(mlx.held)
-45
+47
 >>> print(mlx.dot((3,), (3,)).reason)
 dot does not answer for mlx: MLX has no dot
 >>> print(mlx.partition((5,), 2).reason)

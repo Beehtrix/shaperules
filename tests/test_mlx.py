@@ -349,7 +349,7 @@ def test_mlx_is_public_as_measured() -> None:
     assert _dialect.MEASURED["mlx"] == (MLX, _dialect.MLX_BUGS, _dialect.MLX_HELD)
     mlx = sr.library("mlx")
     assert mlx is sr.library("mlx") and mlx.name == "mlx" and repr(mlx) == "shaperules.library('mlx')"
-    assert mlx.held == _dialect.MLX_HELD and dict(mlx.bugs) == _dialect.MLX_BUGS and len(mlx.held) == 45
+    assert mlx.held == _dialect.MLX_HELD and dict(mlx.bugs) == _dialect.MLX_BUGS and len(mlx.held) == 47
     assert _kind(mlx.index((2,), sr.Mask((2,)))) == "index-boolean"
     assert mlx.partition((3,), 1) == _held().partition((3,), 1)
     with pytest.raises(TypeError, match=r"library\('mlx'\) does not take the settings given: device"):
