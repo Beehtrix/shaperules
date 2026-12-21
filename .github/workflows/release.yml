@@ -78,7 +78,7 @@ jobs:
 
   test:
     # The files that will be uploaded, installed outside the checkout. First
-    # the wheel alone, with no NumPy, which is the claim "no dependencies".
+    # the wheel alone, with no NumPy installed.
     # Then the test suite against the installed wheel, with NumPy as the oracle.
     # A pull request tests on the oldest Python only: the wheel is one file
     # for every Python, and ci.yml runs the suite on the oldest and the

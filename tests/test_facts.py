@@ -87,7 +87,27 @@ def same_proof(
         for a, b in zip(answer.value, plain.value, strict=True):
             assert a is b or sr.dims.equal(a, b, f) or agree(a, b, f, inputs), (plain, answer)
     elif isinstance(plain, Refused):
-        assert isinstance(answer, Refused) and answer.refusal.raises == plain.refusal.raises, (plain, answer)
+        assert (
+            (isinstance(answer, Refused) and answer.refusal.raises == plain.refusal.raises)
+            or vacuous(f, inputs)
+        ), (plain, answer)
+
+
+def vacuous(f: sr.Facts, inputs: Sequence[Sequence[str]]) -> bool:
+    """Whether no non-negative assignment satisfies `f` and keeps every input size non-negative."""
+    from shaperules import _smt
+
+    sizes: list[Any] = []
+    for shape in inputs:
+        for d in shape:
+            s = sr.dims.dim_or_int(d)
+            if isinstance(s, int) and s < 0:
+                return True
+            if isinstance(s, sr.forms.PolyForm):
+                sizes.append(s)
+    if not sizes:
+        return False
+    return _smt.joint_unsat((("meet", sizes[0], sizes[0]),), sizes=tuple(sizes), stated=f._stated)
 
 
 def _value(size: Any, sizes: dict[str, int]) -> int | None:
@@ -137,6 +157,8 @@ def held(
 @given(st.lists(shapes(max_rank=3), min_size=1, max_size=3), facts())
 # The facts fix k to 0, so k-1 is the integer -1: it once crashed apart_when_large.
 @example([("0", "0", "h1"), ("k-1",)], sr.Facts().at_most("k", 0))
+# With m == 0, m-2 is negative (vacuous input); without facts, m-2 >= 0 proves refusal on axis -1.
+@example([("m-2", "m"), ("0", "k", "0")], sr.Facts().at_most("m", 0))
 def test_broadcast(operands: list[tuple[str, ...]], f: sr.Facts) -> None:
     held(lambda **kw: sr.broadcast(*[seen(s) for s in operands], **kw), f, operands,
          lambda real: np.broadcast_shapes(*real))
@@ -191,6 +213,8 @@ def test_inner(a: tuple[str, ...], b: tuple[str, ...], f: sr.Facts) -> None:
 
 @RUNS
 @given(shapes(max_rank=3), shapes(max_rank=3), integers(-4, 3), facts())
+# Core (k*m == k+1) holds at k=1, m=2 while batch fails, so both plain and with m>=1 stay Unknown (Issue #150).
+@example(("0", "k*m", "0"), ("m+1", "k+1", "0"), 1, sr.Facts().at_least("m", 1))
 def test_vecdot(a: tuple[str, ...], b: tuple[str, ...], axis: int, f: sr.Facts) -> None:
     held(lambda **kw: sr.vecdot(seen(a), seen(b), axis, **kw), f, [a, b],
          lambda real: np.vecdot(empty(real[0]), empty(real[1]), axis=axis))

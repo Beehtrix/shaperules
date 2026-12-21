@@ -170,8 +170,9 @@ def test_a_formula_of_several_names_waits_for_another_operand() -> None:
 def test_a_division_and_a_product_are_checked_forward() -> None:
     assert sr.match_shapes({"x": ("n", "(n + 1)//2", "n*n")}, {"x": (5, 3, 25)}) == Known(Bindings({"n": 5}))
     assert kind(sr.match_shapes({"x": ("n", "(n + 1)//2")}, {"x": (5, 2)})) == "match-size"
-    # Alone, they bind nothing.
-    assert isinstance(sr.match_shapes({"x": ("n*n",)}, {"x": (9,)}), Unknown)
+    # A unique nonlinear root is solved via Z3; an underdetermined division stays Unknown.
+    assert sr.match_shapes({"x": ("n*n",)}, {"x": (9,)}) == Known(Bindings({"n": 3}))
+    assert isinstance(sr.match_shapes({"x": ("a*b",)}, {"x": (6,)}), Unknown)
     assert isinstance(sr.match_shapes({"x": ("n//2",)}, {"x": (2,)}), Unknown)
 
 

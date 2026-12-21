@@ -31,7 +31,9 @@ The table below shows verified reproducers on `main` and their target answers wi
 | `sr.match_shapes({"x": ("a+b",)}, {"x": (5,)}, facts=Facts().equal("a", 2))` | `Unknown` | `Known(Bindings({'a': 2, 'b': 3}))` |
 | `sr.broadcast(("n", "n"), (2, 3), facts=Facts().at_least("n", 2))` | `Unknown(..., likely=Known((2, 3)))` | `Refused("broadcast", ...)` |
 | `sr.broadcast_to(("n", "n"), (2, 3), facts=Facts().at_least("n", 2))` | `Unknown(..., likely=Known((2, 3)))` | `Refused("broadcast-to", ...)` |
-| `sr.matmul(("n", 2, "n"), (3, 4, 5))` | `Unknown(..., likely=Known((3, 2, 5)))` | `Refused("matmul-core", ...)` |
+| `sr.matmul(("n", 2, "n"), (3, 4, 5))` | `Unknown(..., likely=Known((3, 2, 5)))` | `Unknown(..., likely=Refused("matmul-core"))` (Issue #150: core holds at `n = 4`) |
+| `sr.matmul(("n", "n", 2, 4), (2, 3, 4, 5), facts=Facts().at_least("n", 2))` | `Unknown(..., likely=Known((2, 3, 2, 5)))` | `Refused("matmul-batch", ...)` |
+| `sr.matmul(("n-5", 2, "n"), (3, 4, 5))` | `Unknown(..., likely=Refused("matmul-core"))` | `Refused("matmul-core", ...)` |
 | `sr.broadcast(("n", "n + 2"), (2, 2))` | `Unknown` | `Refused("broadcast", ...)` |
 | `sr.tensordot(("a+b", "a-b"), (10, 3), axes=2)` | `Unknown` | `Refused("tensordot-size", ...)` |
 
@@ -185,7 +187,9 @@ Concrete examples solved by one `joint_unsat` call:
 - `sr.broadcast(("n", "n"), (2, 3), facts=Facts().at_least("n", 2))` $\to$ `unsat` $\to$ `Refused("broadcast", ...)`.
 - `sr.broadcast(("n", "n + 2"), (2, 2))` (no `Facts`) $\to$ `unsat` $\to$ `Refused("broadcast", ...)`.
 - `sr.broadcast(("n", "n + 1", "n + 2"), (2, 2, 2))` (purely disjunctive contradiction) $\to$ `unsat` $\to$ `Refused("broadcast", ...)`.
-- `sr.matmul(("n", 2, "n"), (3, 4, 5))` (no `Facts`) $\to$ `unsat` $\to$ `Refused("matmul-core", ...)`.
+- `sr.matmul(("n", 2, "n"), (3, 4, 5))` (no `Facts`) $\to$ `Unknown(..., likely=Refused("matmul-core"))` (core can hold at `n = 4`, where batch fails instead; Issue #150 preserves the refusal-kind distinction).
+- `sr.matmul(("n", "n", 2, 4), (2, 3, 4, 5), facts=Facts().at_least("n", 2))` $\to$ `Refused("matmul-batch", ...)` (core is `Known`).
+- `sr.matmul(("n-5", 2, "n"), (3, 4, 5))` $\to$ `Refused("matmul-core", ...)` (core alone is `unsat` under `n - 5 >= 0`).
 - `sr.tensordot(("a+b", "a-b"), (10, 3), axes=2)` $\to$ `unsat` $\to$ `Refused("tensordot-size", ...)`.
 
 Fast-path gate: call `joint_unsat` only when a rule has at least two undecided axes (or one undecided axis with `facts` that did not already settle it) and no axis is already `Refused`. Concrete shapes (`_fast.py`) and 0- or 1-doubt calls pay zero Z3 cost.
@@ -205,7 +209,7 @@ Verified exception classes in `src/shaperules/_libraries/raises.py` across all s
 | `tensordot` | `tensordot-size` | `ValueError` | `RuntimeError` | `Exception` |
 | `concatenate`, `stack` family | `join-mismatch` / `stack-mismatch` | `ValueError` | `RuntimeError` | `TypeError` (`join-mismatch`), `ValueError` (`stack-mismatch`) |
 
-In JAX, `matmul-core` maps to `"Exception"` (covering both `TypeError` and `ValueError`), while `matmul-batch` maps to `"ValueError"`. Whenever a joint conflict in `matmul` includes the core axis, `general_matmul` emits `matmul-core`. Likewise, `vecdot` emits `vecdot-core` when its core axis participates. In `broadcast`, `broadcast_to`, `concatenate`, `stack`, and `tensordot`, every axis conflict shares the same refusal kind and exception class across all libraries.
+In JAX, `matmul-core` maps to `"Exception"` (covering both `TypeError` and `ValueError`), while `matmul-batch` maps to `"ValueError"`. Following Issue #150, `matmul` and `vecdot` return `Refused("matmul-core")` / `Refused("vecdot-core")` only when the core axis itself never holds (under `sizes >= 0` and `facts`), return `Refused("matmul-batch")` / `Refused("vecdot-batch")` when the core axis is `Known` and the batch axes conflict, and keep `Unknown(..., likely=Refused(core))` when core can hold on some assignment and only core plus batch is unsatisfiable. In `broadcast`, `broadcast_to`, `concatenate`, `stack`, and `tensordot`, every axis conflict shares the same refusal kind and exception class across all libraries.
 
 ### 6.3 Likely-reading sharpening for broadcast rules
 

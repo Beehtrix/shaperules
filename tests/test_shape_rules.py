@@ -1550,9 +1550,9 @@ def test_tensordot_of_a_formula_summed_against_two_sizes() -> None:
     fits = sr.tensordot(("2*n", "m"), (4, "n+1"), 2)
     assert isinstance(fits, sr.Unknown) and fits.likely is None
     assert sr.tensordot(("2*n", "2*n"), (3, 3), 2).refusal.kind == "tensordot-size"  # type: ignore[union-attr]
-    # Values that make another size negative give no likely reading: m - 3 at m = 2.
+    # Values that make another size negative (`m - 3` at `m = 2`) contradict `m >= 3`, so Z3 proves refusal.
     negative = sr.tensordot(("m-3", "n", "n"), ("m", 2), 2)
-    assert isinstance(negative, sr.Unknown) and negative.likely is None
+    assert isinstance(negative, sr.Refused) and negative.refusal.kind == "tensordot-size"
 
 
 def test_tensordot_of_names_that_some_size_fits() -> None:

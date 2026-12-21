@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from math import isqrt
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from . import forms
 from ._cases import split
@@ -762,3 +762,89 @@ def solved(a: Dim, b: Dim, linear: bool = True) -> tuple[str, int] | None:
     if constant % coefficient or -constant // coefficient < 0:
         return None
     return name, -constant // coefficient
+
+
+def joint_unsat(
+    constraints: Sequence[tuple[str, Dim, Dim]],
+    *,
+    sizes: Sequence[Dim] = (),
+    facts: Facts | None = None,
+    assume_large: bool = False,
+) -> bool:
+    """Whether `constraints` have no non-negative integer solution under `facts`.
+
+    Skips Z3 when no variable is shared across constraints (and `facts`
+    has no coupled names).
+    """
+    if not constraints:
+        return False
+    size_tuple = tuple(s for s in sizes if not isinstance(s, (int, AnyDim)))
+    has_complex = facts is not None and bool(facts._complex_names)
+    if len(constraints) < 2 and not has_complex:
+        # Allow a single constraint through when a size with negative terms shares a variable with it
+        # (for example `n - 5 >= 0` constraining `n == 4`).
+        c_vars: set[str] = set()
+        for _, a, b in constraints:
+            for side in (a, b):
+                if isinstance(side, PolyForm):
+                    c_vars.update(forms.names(side))
+        has_neg_size = any(
+            isinstance(s, PolyForm)
+            and any(coeff < 0 for _, coeff in s.terms)
+            and bool(c_vars & set(forms.names(s)))
+            for s in size_tuple
+        )
+        if not has_neg_size:
+            return False
+    elif not has_complex:
+        seen: set[str] = set()
+        shared = False
+        for _, a, b in constraints:
+            part: set[str] = set()
+            for side in (a, b):
+                if isinstance(side, PolyForm):
+                    part.update(forms.names(side))
+            if seen & part:
+                shared = True
+                break
+            seen.update(part)
+        if not shared:
+            return False
+    fixed_low: frozenset[str] = (
+        frozenset(name for name, high in facts._high.items() if high < 2)
+        if (assume_large and facts is not None and facts._high)
+        else frozenset()
+    )
+    from . import _smt
+
+    return _smt.joint_unsat(
+        tuple(constraints),
+        sizes=size_tuple,
+        stated=facts._stated if facts is not None else (),
+        assume_large=assume_large,
+        fixed_low_names=fixed_low,
+    )
+
+
+def broadcast_constraints(column: Sequence[Dim], kind: str = "broadcast") -> list[tuple[str, Dim, Dim]]:
+    """Pairwise broadcast constraints for the non-`ANY` distinct sizes of one axis."""
+    named = [d for d in dict.fromkeys(column) if not isinstance(d, AnyDim)]
+    if len(named) < 2:
+        return []
+    return [(kind, named[i], named[j]) for i in range(len(named)) for j in range(i + 1, len(named))]
+
+
+def batch_constraints(a: Sequence[Dim | Run], b: Sequence[Dim | Run]) -> tuple[list[tuple[str, Dim, Dim]], int | None]:
+    """Broadcast constraints over two leading-axis tuples without runs, plus the last constrained axis."""
+    rank = max(len(a), len(b))
+    out: list[tuple[str, Dim, Dim]] = []
+    last_axis: int | None = None
+    for axis in range(rank):
+        back = rank - axis
+        column = [cast(Dim, s[len(s) - back]) for s in (a, b) if len(s) >= back]
+        if len(column) >= 2 and not any(is_one(d) for d in column) and not equal(column[0], column[1]):
+            added = broadcast_constraints(column)
+            if added:
+                out.extend(added)
+                last_axis = axis - rank
+    return out, last_axis

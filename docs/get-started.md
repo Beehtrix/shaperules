@@ -16,7 +16,7 @@ This page goes from an install to the shape and element type of a call, with siz
     uv add shaperules
     ```
 
-It needs Python 3.11 or later. It has no dependencies, and NumPy does not have to be installed.
+It needs Python 3.11 or later. It depends only on `z3-solver`, and NumPy, JAX, torch and MLX do not have to be installed.
 
 ## Ask for a shape
 

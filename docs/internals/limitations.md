@@ -58,19 +58,19 @@ The rules model the positional meaning of a call and the arguments shown in thei
 
 ### The formula algebra
 
-A size is an integer, a polynomial over names and floored divisions, or `ANY`. Two formulas equal for every assignment compare equal when they use only `+`, `-` and `*`. Through a division they may not:
+A size is an integer, a polynomial over names and floored divisions, or `ANY`. Two formulas equal for every assignment compare equal with `==` when they use only `+`, `-` and `*`. Through a division they may not compare structurally equal with `==`, though `dims.equal` and the rules prove them equal via Z3:
 
 ```python
 >>> sr.dim("n//2 + (n + 1)//2") == sr.dim("n")
 False
+>>> sr.dims.equal("n//2 + (n + 1)//2", "n")
+True
 
 ```
 
-A rule that meets the two answers `Unknown`.
-
 Division is by a positive integer only: `n // m` is not a formula, and neither is `max` or `min` of two sizes.
 
-Proving that two sizes differ is incomplete too. The proof is that their difference keeps one sign, `(h + 2)*(w + 2)` against `h*w`, also with each division read at the end of its range that the sign needs, `n + 1` against `n//2`; or that its terms over names are multiples of an integer that its constant is not, `2*n` against `2*m + 1`; or that one size is a power, `b*b`, of which the other, 5, is none. A difference whose terms have both signs proves nothing: `n*n` and `2*n + 1` are never equal, since `n*n - 2*n - 1` has no integer root, and `unequal` does not prove it.
+Proving that two sizes differ uses a fast pure-Python tier (sign checks, parity/modulus checks, and power checks) and falls back to Z3 for floored divisions, nonlinear terms, coupled facts, and Frobenius-style sums. Z3 runs with a finite resource limit (`rlimit`), so very hard nonlinear formulas can still return `Unknown`.
 
 A formula of more than 64 terms is `ANY`.
 

@@ -9,17 +9,20 @@ from typing import cast
 
 from ._assemble import (
     assemble,
+    batch_constraints,
     between,
+    broadcast_constraints,
     check_only,
     checked_first,
     forced,
+    joint_unsat,
     meet,
     meet_split,
     stretch,
     stretch_split,
 )
 from ._cases import Later, with_cases
-from ._context import LIBRARY
+from ._context import ACTIVE, LIBRARY
 from ._gate import gated
 from ._libraries.records import AxesSpelling, RepeatedAxisOrder
 from ._read import (
@@ -35,6 +38,7 @@ from ._runs import in_run, min_rank, settle
 from .axes import _index, _is_one_axis, _normalize_axis, _reduce
 from .dims import (
     ANY,
+    AnyDim,
     Dim,
     Run,
     Shape,
@@ -372,7 +376,8 @@ def _tensordot(a: ShapeLike | str, b: ShapeLike | str, axes: TensordotAxes) -> O
             doubtful = True
             pending.append((x, y, *sizes))
             # Each pair may fit on its own and no size fit them all: NumPy then raises at one of them, every time.
-            never = _never_all(pending, broadcasts, listing, unless, proof=True)
+            all_sizes = [d for d in (*left, *right) if not isinstance(d, Run)]
+            never = _never_all(pending, broadcasts, listing, unless, proof=True, sizes=all_sizes)
             if never is not None:
                 return never
             if broadcasts:
@@ -397,7 +402,8 @@ def _tensordot(a: ShapeLike | str, b: ShapeLike | str, axes: TensordotAxes) -> O
         return answer
     if not isinstance(answer.likely, Refused):
         # The likely reading sets a 1 aside, so where a 1 broadcasts the pairs fit only if they are all equal.
-        never = _never_all(pending, broadcasts, listing, unless, proof=False)
+        all_sizes = [d for d in (*left, *right) if not isinstance(d, Run)]
+        never = _never_all(pending, broadcasts, listing, unless, proof=False, sizes=all_sizes)
         if never is not None:
             answer = Unknown(answer.reason, never, answer.doubts, answer.partial)
         else:
@@ -492,6 +498,38 @@ def vecdot(a: ShapeLike | str, b: ShapeLike | str, axis: int = -1, *, facts: Fac
     answer = checked_first(check_only(core), leading, apart)
     if any_run((left, right)):
         return answer
+    if isinstance(answer, Unknown) and not isinstance(core, Refused) and not isinstance(leading, Refused):
+        b_constraints, last_batch_axis = batch_constraints(rest_a, rest_b)
+        all_sizes = [d for s in (left, right) for d in s if not isinstance(d, Run)]
+        facts = ACTIVE.get()
+        if isinstance(core, Known):
+            if b_constraints:
+                batch_refusal = Refusal(
+                    "vecdot-batch",
+                    f"vecdot: the leading axes of {fmt_shape(left)} and {fmt_shape(right)} do not broadcast",
+                    axis=last_batch_axis,
+                )
+                if joint_unsat(b_constraints, sizes=all_sizes, facts=facts):
+                    return Refused(batch_refusal)
+                if not isinstance(answer.likely, Refused) and joint_unsat(
+                    b_constraints, sizes=all_sizes, facts=facts, assume_large=True
+                ):
+                    answer = Unknown(answer.reason, Refused(batch_refusal), answer.doubts, answer.partial)
+        elif isinstance(core, Unknown):
+            # Issue #150: return Refused("vecdot-core") only when core itself never holds.
+            core_pair = (
+                [("meet", core_sizes[0], core_sizes[1])]
+                if not isinstance(core_sizes[0], AnyDim) and not isinstance(core_sizes[1], AnyDim)
+                else []
+            )
+            if core_pair and joint_unsat(core_pair, sizes=all_sizes, facts=facts):
+                return Refused(refusal)
+            constraints = [*core_pair, *b_constraints]
+            if not isinstance(answer.likely, Refused) and constraints and (
+                joint_unsat(constraints, sizes=all_sizes, facts=facts)
+                or joint_unsat(constraints, sizes=all_sizes, facts=facts, assume_large=True)
+            ):
+                answer = Unknown(answer.reason, Refused(refusal), answer.doubts, answer.partial)
     core_pieces: list[Later] = (
         [partial(meet_split, core_sizes, refusal, keep=False)] if isinstance(core, Unknown) else []
     )
@@ -578,6 +616,22 @@ def _vecdot_broadcast(left: Shape, right: Shape, axis: int) -> Outcome[Shape]:
         unknown: Unknown[Shape] = Unknown(f"{place.refusal.message}, unless the shapes do not broadcast", place)
         return with_cases(unknown, [*pieces, place])
     answer = assemble([check_only(part) if t == place else part for t, part in enumerate(parts)])
+    if isinstance(answer, Unknown):
+        constraints: list[tuple[str, Dim, Dim]] = []
+        last_unknown: Refusal | None = None
+        for part, (column, refusal) in zip(parts, columns, strict=True):
+            if isinstance(part, Unknown):
+                constraints.extend(broadcast_constraints(column))
+                last_unknown = refusal
+        if constraints and last_unknown is not None:
+            all_sizes = [d for s in (left, right) for d in s if not isinstance(d, Run)]
+            facts = ACTIVE.get()
+            if joint_unsat(constraints, sizes=all_sizes, facts=facts):
+                return Refused(last_unknown)
+            if not isinstance(answer.likely, Refused) and joint_unsat(
+                constraints, sizes=all_sizes, facts=facts, assume_large=True
+            ):
+                answer = Unknown(answer.reason, Refused(last_unknown), answer.doubts, answer.partial)
     kept_pieces: list[Later] = []
     for t, (part, (column, refusal)) in enumerate(zip(parts, columns, strict=True)):
         if t == place:
@@ -683,29 +737,47 @@ def _in_range_somewhere(axis: int, shape: Shape) -> bool:
 
 
 def _never_all(
-    pending: Sequence[tuple[int, int, Dim, Dim]], broadcasts: bool, listing: str, unless: str, *, proof: bool
+    pending: Sequence[tuple[int, int, Dim, Dim]],
+    broadcasts: bool,
+    listing: str,
+    unless: str,
+    *,
+    proof: bool,
+    sizes: Sequence[Dim] = (),
 ) -> Refused | None:
     """The refusal of `tensordot` when no value of the names fits every pair of summed sizes at once.
 
     Each pair on its own may fit. Taken together, `(n, n)` summed against
     `(2, 3)` needs `n` to be 2 and 3. A name met by an integer takes it in
     every other pair, until no more are found, and a pair that then never
-    fits is refused.
+    fits is refused; when propagation cannot decide, Z3 checks the whole
+    system.
     """
     equations = _equations(pending, broadcasts, proof)
     values = forced(equations)
-    if values is None:
-        return None
-    for x, y, a, b in equations:
-        if not unequal(substitute(a, values), substitute(b, values)):
-            continue
-        given = ", ".join(f"{name} = {value}" for name, value in values.items())
-        return refused(
-            "tensordot-size",
-            f"tensordot: shapes {listing} differ at axes {x} and {y}, which are summed{unless}, once the other "
-            f"summed sizes make {given}",
-            sizes=(a, b),
-        )
+    if values is not None:
+        for x, y, a, b in equations:
+            if not unequal(substitute(a, values), substitute(b, values)):
+                continue
+            given = ", ".join(f"{name} = {value}" for name, value in values.items())
+            return refused(
+                "tensordot-size",
+                f"tensordot: shapes {listing} differ at axes {x} and {y}, which are summed{unless}, once the other "
+                f"summed sizes make {given}",
+                sizes=(a, b),
+            )
+    if len(pending) >= 2:
+        kind = "broadcast" if broadcasts else "meet"
+        constraints = [
+            (kind, a, b) for _, _, a, b in pending if not isinstance(a, AnyDim) and not isinstance(b, AnyDim)
+        ]
+        if joint_unsat(constraints, sizes=sizes, facts=ACTIVE.get(), assume_large=not proof):
+            x, y, a, b = pending[-1]
+            return refused(
+                "tensordot-size",
+                f"tensordot: shapes {listing} cannot agree at every summed axis{unless}",
+                sizes=(a, b),
+            )
     return None
 
 
