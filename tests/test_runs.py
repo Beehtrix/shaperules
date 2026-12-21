@@ -131,7 +131,32 @@ def test_matmul_of_stacks_of_matrices() -> None:
     assert shown(sr.matmul(("*B", "n", "k"), ("*B", "k", "m"))) == "(*B, n, m)"
     assert shown(sr.matmul(("*B", "n", "k"), ("k", "m"))) == "(*B, n, m)"
     assert shown(sr.matmul(("*B", "n", "k"), ("k",))) == "(*B, n)"
-    assert isinstance(sr.matmul(("*B", "k"), ("k",)), Unknown)
+    assert shown(sr.matmul(("*B", "k"), ("k",))) == "(*B,)"
+    assert shown(sr.matmul(("*B", "k"), ("k",), facts=sr.Facts().rank_at_least("B", 1))) == "(*B,)"
+    assert shown(sr.matmul(("m", "*B", "k"), ("k",))) == "(m, *B)"
+    assert sr.matmul(("*?", "k"), ("k",)) == Known((ANY_RUN,))
+    assert shown(sr.matmul(("*B", "k"), ("k", "m"))) == "(*B, m)"
+    assert shown(sr.matmul(("a", "*B", "k"), ("k", "m"))) == "(a, *B, m)"
+    assert sr.matmul(("*?", "k"), ("k", "m")) == Known((ANY_RUN, sr.sym("m")))
+    doubt_1d_int = sr.matmul(("*B", "k"), (3,))
+    assert isinstance(doubt_1d_int, Unknown) and doubt_1d_int.likely == Known((Run("B"),))
+    assert [d.kind for d in doubt_1d_int.doubts] == ["matmul-core"]
+    doubt_1d_zero = sr.matmul(("*B", "k"), (0,))
+    assert isinstance(doubt_1d_zero, Unknown) and isinstance(doubt_1d_zero.likely, Refused)
+    assert doubt_1d_zero.likely.refusal.kind == "matmul-core"
+    doubt_1d_sym = sr.matmul(("*B", "k"), ("m",))
+    assert isinstance(doubt_1d_sym, Unknown) and doubt_1d_sym.likely is None
+    assert [d.kind for d in doubt_1d_sym.doubts] == ["matmul-core"]
+    doubt_2d_int = sr.matmul(("*B", "k"), (3, "m"))
+    assert isinstance(doubt_2d_int, Unknown) and doubt_2d_int.likely == Known((Run("B"), sr.sym("m")))
+    assert sr.matmul(("*B", "k"), ("m",), facts=sr.Facts().not_equal("k", "m")).refusal.kind == "matmul-core"  # type: ignore[union-attr]
+    for non_invariant in (
+        sr.matmul(("*B",), ("k",)),
+        sr.matmul(("k",), ("*B", "k")),
+        sr.matmul(("*B", "k"), ("d", "k", "m")),
+        sr.matmul(("*B", "k"), ("*B", "k")),
+    ):
+        assert isinstance(non_invariant, Unknown), non_invariant
     assert sr.matmul(("*B", "n", 2), ("*B", 3, "m")).refusal.kind == "matmul-core"  # type: ignore[union-attr]
 
 

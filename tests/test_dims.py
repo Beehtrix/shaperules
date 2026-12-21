@@ -515,3 +515,19 @@ def test_a_slice_bound_beside_an_axis_of_63_or_64_terms() -> None:
                     parts = (None if p is None else sr.substitute(p, sizes) for p in (item.start, item.stop, item.step))
                     want = np.zeros(at[0] * count)[slice(*parts)].shape
                     assert cases.at(sizes) == sr.Known(want), (count, item, sizes)
+
+
+def test_unequal_with_pairwise_not_equal_facts() -> None:
+    f = sr.Facts().not_equal("n", "m")
+    assert dims.unequal("n", "m", f)
+    assert dims.unequal("m", "n", f)
+    assert dims.unequal("n + 1", "m + 1", f)
+    assert dims.unequal("2*n", "2*m", f)
+    aliased = sr.Facts().equal("m", "k").not_equal("n", "m")
+    assert dims.unequal("n", "k", aliased)
+    # Tier 2 Z3 fallback for nonlinear expressions.
+    assert dims.unequal("n*n", "m*m", f)
+    assert dims.unequal("n*k + 1", "m*k + 1", f.at_least("k", 1))
+    # Still False when equality is possible.
+    assert not dims.unequal("n//2", "m//2", f)
+    assert not dims.unequal("n*k + 1", "m*k + 1", f)

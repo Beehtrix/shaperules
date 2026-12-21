@@ -811,6 +811,19 @@ def equal(a: DimLike, b: DimLike, facts: Facts | None = None) -> bool:
     return False
 
 
+def _neq_pair(diff: PolyForm) -> tuple[str, str] | None:
+    """Return `(min(x, y), max(x, y))` when `diff` is `c*x - c*y` for two names `x`, `y`."""
+    if len(diff.terms) != 2:
+        return None
+    (m1, c1), (m2, c2) = diff.terms
+    if c1 != -c2 or len(m1) != 1 or len(m2) != 1:
+        return None
+    a, b = m1[0], m2[0]
+    if not isinstance(a, str) or not isinstance(b, str):
+        return None
+    return (a, b) if a < b else (b, a)
+
+
 def unequal(a: DimLike, b: DimLike, facts: Facts | None = None) -> bool:
     """Whether two sizes differ for every assignment of their names.
 
@@ -852,6 +865,10 @@ def unequal(a: DimLike, b: DimLike, facts: Facts | None = None) -> bool:
                 return True
             a, b = sa, sb
     diff = _difference(a, b)
+    if known._neq and isinstance(diff, PolyForm):
+        pair = _neq_pair(diff)
+        if pair is not None and pair in known._neq:
+            return True
     low, high = known.bounds(diff)
     if (low is not None and low > 0) or (high is not None and high < 0):
         return True

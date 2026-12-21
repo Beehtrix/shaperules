@@ -170,6 +170,7 @@ nav:
           - Supported arguments: internals/supported-arguments-design.md
           - Algebraic graph repair and adapters: internals/graph-repair-design.md
           - SMT solver: internals/smt-solver-design.md
+          - Pairwise not_equal and matmul runs: internals/facts-neq-matmul-runs-design.md
       - The project:
           - Limitations and roadmap: internals/limitations.md
           - Development: contributing.md

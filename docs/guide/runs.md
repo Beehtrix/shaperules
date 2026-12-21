@@ -106,10 +106,14 @@ An operand whose last two axes come after its run is a stack of matrices for eve
 '(*B, n, m)'
 >>> sr.fmt_shape(sr.matmul(("*B", "n", "k"), ("k",)).unwrap())
 '(*B, n)'
+>>> sr.fmt_shape(sr.matmul(("*B", "k"), ("k",)).unwrap())
+'(*B,)'
+>>> sr.fmt_shape(sr.matmul(("*B", "k"), ("k", "m")).unwrap())
+'(*B, m)'
 
 ```
 
-`matmul(("*B", "k"), ("k",))` is `(*B,)` for every length of `B`, but the proof needs a look inside the run, which this trial does not take. The answer is `Unknown`. NumPy checks that each operand has an axis, and then the sizes multiplied, before it reads the leading axes, so an operand with no axes, or a last axis of `a` and a last-but-one of `b` that are settled around the runs and never equal, is refused at every length:
+A left operand with one axis after its run paired with a 1D or 2D right operand without a run has the same result shape at every length of `B`, empty included, so both are proven directly. NumPy checks that each operand has an axis, and then the sizes multiplied, before it reads the leading axes, so an operand with no axes, or a last axis of `a` and a last-but-one of `b` that are settled around the runs and never equal, is refused at every length:
 
 ```python
 >>> sr.matmul(("*B", 3), ()).refusal.kind
