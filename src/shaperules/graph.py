@@ -735,9 +735,15 @@ def _replace_operand(step: Step, loc: ArgLoc, new_ref: Ref) -> Step:
             kwargs[loc] = new_ref
     elif isinstance(loc, tuple):
         i, j = loc
-        seq = list(args[i])
-        seq[j] = new_ref
-        args[i] = tuple(seq) if isinstance(args[i], tuple) else seq
+        if isinstance(i, str):
+            value = kwargs[i]
+            seq = list(value)
+            seq[j] = new_ref
+            kwargs[i] = tuple(seq) if isinstance(value, tuple) else seq
+        else:
+            seq = list(args[i])
+            seq[j] = new_ref
+            args[i] = tuple(seq) if isinstance(args[i], tuple) else seq
     else:
         args[loc] = new_ref
     return Step(step.rule, *args, **kwargs)

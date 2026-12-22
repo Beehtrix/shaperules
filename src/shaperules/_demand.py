@@ -19,6 +19,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, TypeAlias, cast
 
+from ._context import LIBRARY
+from ._libraries.records import SqueezeOther
 from .axes import _normalize_axis, normalize_axes
 from .chains import Ref, Step, _resolve
 from .dims import (
@@ -42,7 +44,7 @@ from .dims import (
 from .facts import Facts
 from .outcome import Refused
 
-ArgLoc: TypeAlias = int | tuple[int, int] | str
+ArgLoc: TypeAlias = int | tuple[int, int] | tuple[str, int] | str
 """Location of an operand `Ref` in a step: position `i`, `(i, j)` inside a sequence, or keyword name."""
 
 EdgeDemand: TypeAlias = tuple[ArgLoc, Ref, "ShapeDemand"]
@@ -510,9 +512,9 @@ def _operand_refs(step: Step) -> list[tuple[ArgLoc, Ref]]:
         if isinstance(value, Ref):
             out.append((key, value))
         elif isinstance(value, (list, tuple)):
-            for item in value:
+            for j, item in enumerate(value):
                 if isinstance(item, Ref):
-                    out.append((key, item))
+                    out.append(((key, j), item))
     return out
 
 
@@ -1083,6 +1085,9 @@ def _reduce_backward(
         if len(out_slots) != 0:
             return [(loc, ref, BOT_DEMAND)]
         return [(loc, ref, TOP_DEMAND)]
+    if len(out_slots) == 0 and isinstance(axis, int) and not isinstance(axis, bool) and axis in (0, -1):
+        # Both a scalar and a rank-one input of size 1 are accepted here.
+        return [(loc, ref, TOP_DEMAND)]
     dropped = 1 if isinstance(axis, int) else (
         len(axis) if isinstance(axis, Sequence) and not isinstance(axis, (str, bytes)) else None
     )
@@ -1131,6 +1136,10 @@ def _squeeze_backward(
         len(axis) if isinstance(axis, Sequence) and not isinstance(axis, (str, bytes)) else None
     )
     if dropped is None:
+        return [(loc, ref, TOP_DEMAND)]
+    if LIBRARY.get().axes.squeeze_other is SqueezeOther.IGNORE:
+        # A named nonsingleton axis stays in place; the preimage can have any rank
+        # between the output rank and the output rank plus the named axes.
         return [(loc, ref, TOP_DEMAND)]
     out_slots = out_demand.slots
     rank = len(out_slots) + dropped
@@ -1184,9 +1193,17 @@ def _join_backward(
 ) -> list[EdgeDemand]:
     """Sound backward demand for `concatenate` and `stack`."""
     refs = _operand_refs(step)
-    if not refs or not isinstance(step.args[0], (list, tuple)):
+    operands = None
+    if step.args and isinstance(step.args[0], (list, tuple)):
+        operands = step.args[0]
+    else:
+        for name in ("shapes", "arrays"):
+            value = step.kwargs.get(name)
+            if isinstance(value, (list, tuple)):
+                operands = value
+                break
+    if not refs or not isinstance(operands, (list, tuple)):
         return [(loc, ref, TOP_DEMAND) for loc, ref in refs]
-    operands = step.args[0]
     all_shapes = [_shape_at(op, known) for op in operands]
     axis = _argument(step, "axis", 0)
     if axis is None:
@@ -1271,44 +1288,66 @@ def _diff_backward(
     facts: Facts | None,
 ) -> list[EdgeDemand]:
     """Sound backward demand for `diff(x, n, axis, prepend, append)`."""
-    loc, ref = _operand_refs(step)[0]
+    refs = _operand_refs(step)
+    if not refs:
+        return []
+    data_loc: ArgLoc | None = None
+    data_ref: Ref | None = None
+    if step.args and isinstance(step.args[0], Ref):
+        data_loc, data_ref = 0, step.args[0]
+    elif isinstance(step.kwargs.get("shape"), Ref):
+        data_loc, data_ref = "shape", step.kwargs["shape"]
     n = _argument(step, "n", 1)
     axis = _argument(step, "axis", -1)
-    if isinstance(n, int) and not isinstance(n, bool) and n == 0:
-        return [(loc, ref, out_demand if out_demand.kind is PatternKind.FIXED else TOP_DEMAND)]
     if out_demand.kind is not PatternKind.FIXED or not isinstance(n, int) or n < 0 or not isinstance(axis, int):
-        return [(loc, ref, TOP_DEMAND)]
-    rank = len(out_demand.slots)
-    norm = _normalize_axis(axis, rank)
-    if isinstance(norm, Refused):
-        return [(loc, ref, TOP_DEMAND)]
-
-    def end_len(name: str) -> Dim | None:
-        value = _argument(step, name)
-        if value is None:
-            return 0
-        shape = _shape_at(value, known)
-        if shape is None or run_at(shape) is not None:
-            return None
-        if len(shape) == 0:
-            return 1
-        if len(shape) != rank:
-            return None
-        return cast(Dim, shape[norm])
-
-    pre = end_len("prepend")
-    app = end_len("append")
-    slots = list(out_demand.slots)
-    slot = slots[norm]
-    if slot.kind is SlotKind.EXACT and slot.dim is not None:
-        if equal(slot.dim, 0, facts) or pre is None or app is None:
-            slots[norm] = TOP_SLOT
-        else:
-            wanted = sub(add(slot.dim, n), add(pre, app))
-            slots[norm] = exact_slot(wanted, facts)
+        return [(loc, ref, TOP_DEMAND) for loc, ref in refs]
+    if data_ref is None:
+        return [(loc, ref, TOP_DEMAND) for loc, ref in refs]
+    if n == 0:
+        data_demand = out_demand
     else:
-        slots[norm] = TOP_SLOT
-    return [(loc, ref, fixed_demand(slots, facts=facts))]
+        rank = len(out_demand.slots)
+        norm = _normalize_axis(axis, rank)
+        if isinstance(norm, Refused):
+            return [(loc, ref, TOP_DEMAND) for loc, ref in refs]
+
+        def end_len(name: str) -> Dim | None:
+            value = _argument(step, name)
+            if value is None:
+                return 0
+            shape = _shape_at(value, known)
+            if shape is None or run_at(shape) is not None:
+                return None
+            if len(shape) == 0:
+                return 1
+            if len(shape) != rank:
+                return None
+            return cast(Dim, shape[norm])
+
+        pre = end_len("prepend")
+        app = end_len("append")
+        slots = list(out_demand.slots)
+        slot = slots[norm]
+        if slot.kind is SlotKind.EXACT and slot.dim is not None:
+            if equal(slot.dim, 0, facts) or pre is None or app is None:
+                slots[norm] = TOP_SLOT
+            else:
+                wanted = sub(add(slot.dim, n), add(pre, app))
+                if isinstance(wanted, int) and wanted < 0:
+                    data_demand = BOT_DEMAND
+                else:
+                    slots[norm] = exact_slot(wanted, facts)
+                    data_demand = fixed_demand(slots, facts=facts)
+        else:
+            slots[norm] = TOP_SLOT
+            data_demand = fixed_demand(slots, facts=facts)
+    out_edges: list[EdgeDemand] = []
+    for loc, ref in refs:
+        if ref == data_ref and loc == data_loc:
+            out_edges.append((loc, ref, data_demand))
+        else:
+            out_edges.append((loc, ref, TOP_DEMAND))
+    return out_edges
 
 
 def _pad_backward(

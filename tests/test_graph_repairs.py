@@ -510,6 +510,74 @@ def test_diff_keyword_endpoint_participates_in_self_interference() -> None:
     )
 
 
+def test_diff_negative_inferred_length_returns_no_candidates() -> None:
+    chain = Chain(
+        {"x": (2,), "p": (10,)},
+        [Step("diff", Ref("x"), axis=0, prepend=Ref("p"))],
+    )
+    assert sr.repair_graph(chain, expect=(1,)) == ()
+
+
+def test_join_keyword_shapes_operands_find_repair() -> None:
+    chain = Chain(
+        {"x": (2, 3)},
+        [
+            Step("reduce", Ref("x"), axis=9),
+            Step("concatenate", shapes=[Ref(0), (3,)], axis=0),
+        ],
+    )
+    found = sr.repair_graph(chain, expect=(5,), allow_insert=False)
+    assert found
+    assert found[0].result == (5,)
+    assert isinstance(found[0].edits[0], StepEdit) and found[0].edits[0].step == 0
+
+
+def test_diff_literal_data_with_ref_endpoint_keeps_endpoint_unconstrained() -> None:
+    chain = Chain(
+        {"x": (4, 7)},
+        [Step("reduce", Ref("x"), axis=0), Step("diff", (4,), axis=0, prepend=Ref(0))],
+    )
+    found = sr.repair_graph(chain, expect=(7,), allow_insert=False)
+    assert found
+    assert found[0].result == (7,)
+    assert any(
+        isinstance(r.edits[0], StepEdit)
+        and r.edits[0].step == 0
+        and r.edits[0].after == Step("reduce", Ref("x"), axis=1)
+        for r in found
+    ) or any(
+        isinstance(r.edits[0], StepEdit)
+        and r.edits[0].step == 0
+        and r.edits[0].after == Step("reduce", Ref("x"), axis=-1)
+        for r in found
+    )
+
+
+def test_scalar_reduce_nonkeepdims_preserves_scalar_preimage() -> None:
+    chain = Chain(
+        {"x": ()},
+        [Step("reduce", Ref("x"), axis=9), Step("reduce", Ref(0), axis=0)],
+    )
+    found = sr.repair_graph(chain, expect=(), allow_insert=False)
+    assert found
+    assert any(
+        isinstance(r.edits[0], StepEdit)
+        and r.edits[0].after == Step("reduce", Ref("x"), axis=None)
+        for r in found
+    )
+
+
+def test_torch_squeeze_retained_axis_allows_same_rank_preimage() -> None:
+    chain = Chain(
+        {"x": (2, 3, 4)},
+        [Step("reduce", Ref("x"), axis=9), Step("squeeze", Ref(0), axis=0)],
+    )
+    found = sr.library("torch").repair_graph(chain, expect=(2, 3), allow_insert=False)
+    assert found
+    assert found[0].result == (2, 3)
+    assert any(isinstance(r.edits[0], StepEdit) and r.edits[0].step == 0 for r in found)
+
+
 def test_validation_errors() -> None:
     chain = Chain({"x": (2, 3)}, [Step("transpose", Ref("x"))])
     with pytest.raises(ValueError):
