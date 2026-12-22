@@ -60,7 +60,19 @@ Known(value=Bindings(dims={'a': 2, 'b': 3}, runs={}))
 
 ```
 
-The last needed both operands: `a + b` waited until `y` bound `a`, and then fixed `b`. A product of names, `h*w`, and a division, `(n + 1)//2`, are never solved, only checked once their names are bound, so a name that appears only inside one leaves the answer `Unknown`.
+The last needed both operands: `a + b` waited until `y` bound `a`, and then fixed `b`.
+
+Axes that still wait once no name can be bound are solved together. A name is bound where only one size fits it. A product of names, `h*w`, or a division, `(n + 1)//2`, often fits several sizes, and then the answer is `Unknown`.
+
+```python
+>>> sr.match_shapes({"x": ("a + b", "a - b")}, {"x": (10, 2)})
+Known(value=Bindings(dims={'a': 6, 'b': 4}, runs={}))
+>>> sr.match_shapes({"x": ("a*a",)}, {"x": (9,)})
+Known(value=Bindings(dims={'a': 3}, runs={}))
+>>> type(sr.match_shapes({"x": ("h*w",)}, {"x": (12,)})).__name__
+'Unknown'
+
+```
 
 ## Runs of axes
 
@@ -84,11 +96,13 @@ out axis 1: 15 is not out, with out = 16 from known
 
 ```
 
-`facts` takes [facts about the names](facts.md). The bindings must keep to them, as `Facts.holds` checks them; under an `Unknown`, the names bound so far must. Facts are only checked: they bind no name, so a name the facts fix but no axis holds is not in the result.
+`facts` takes [facts about the names](facts.md). The bindings must keep to them, as `Facts.holds` checks them; under an `Unknown`, the names bound so far must. Where axes still wait, the facts help to solve them, so a name in a pattern can be bound with their help. A name the facts fix but no pattern holds is not in the result.
 
 ```python
 >>> print(sr.match_shapes({"x": ("n",)}, {"x": (0,)}, facts=sr.Facts().at_least("n", 1)).refusal)
 n = 0 from x axis 0 breaks Facts(n >= 1)
+>>> sr.match_shapes({"x": ("a + b",)}, {"x": (5,)}, facts=sr.Facts().equal("a", 2))
+Known(value=Bindings(dims={'a': 2, 'b': 3}, runs={}))
 
 ```
 

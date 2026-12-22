@@ -4,17 +4,21 @@ from __future__ import annotations
 import operator
 import warnings
 from collections.abc import Iterable, Sequence
+from dataclasses import replace
 from functools import partial
 from typing import cast
 
 from ._assemble import (
     assemble,
+    at_once,
     batch_constraints,
+    batch_refusal,
     between,
     broadcast_constraints,
     check_only,
     checked_first,
     forced,
+    joint_conflict,
     joint_unsat,
     meet,
     meet_split,
@@ -499,22 +503,18 @@ def vecdot(a: ShapeLike | str, b: ShapeLike | str, axis: int = -1, *, facts: Fac
     if any_run((left, right)):
         return answer
     if isinstance(answer, Unknown) and not isinstance(core, Refused) and not isinstance(leading, Refused):
-        b_constraints, last_batch_axis = batch_constraints(rest_a, rest_b)
+        by_axis = batch_constraints(rest_a, rest_b)
         all_sizes = [d for s in (left, right) for d in s if not isinstance(d, Run)]
         facts = ACTIVE.get()
         if isinstance(core, Known):
-            if b_constraints:
-                batch_refusal = Refusal(
-                    "vecdot-batch",
-                    f"vecdot: the leading axes of {fmt_shape(left)} and {fmt_shape(right)} do not broadcast",
-                    axis=last_batch_axis,
-                )
-                if joint_unsat(b_constraints, sizes=all_sizes, facts=facts):
-                    return Refused(batch_refusal)
-                if not isinstance(answer.likely, Refused) and joint_unsat(
-                    b_constraints, sizes=all_sizes, facts=facts, assume_large=True
-                ):
-                    answer = Unknown(answer.reason, Refused(batch_refusal), answer.doubts, answer.partial)
+            conflict = joint_conflict(by_axis, sizes=all_sizes, facts=facts)
+            if conflict is not None:
+                return Refused(batch_refusal("vecdot", left, right, conflict))
+            if not isinstance(answer.likely, Refused):
+                conflict = joint_conflict(by_axis, sizes=all_sizes, facts=facts, assume_large=True)
+                if conflict is not None:
+                    never = Refused(batch_refusal("vecdot", left, right, conflict))
+                    answer = Unknown(answer.reason, never, answer.doubts, answer.partial)
         elif isinstance(core, Unknown):
             # Issue #150: return Refused("vecdot-core") only when core itself never holds.
             core_pair = (
@@ -524,7 +524,7 @@ def vecdot(a: ShapeLike | str, b: ShapeLike | str, axis: int = -1, *, facts: Fac
             )
             if core_pair and joint_unsat(core_pair, sizes=all_sizes, facts=facts):
                 return Refused(refusal)
-            constraints = [*core_pair, *b_constraints]
+            constraints = [*core_pair, *(c for _, cs in by_axis for c in cs)]
             if not isinstance(answer.likely, Refused) and constraints and (
                 joint_unsat(constraints, sizes=all_sizes, facts=facts)
                 or joint_unsat(constraints, sizes=all_sizes, facts=facts, assume_large=True)
@@ -617,21 +617,28 @@ def _vecdot_broadcast(left: Shape, right: Shape, axis: int) -> Outcome[Shape]:
         return with_cases(unknown, [*pieces, place])
     answer = assemble([check_only(part) if t == place else part for t, part in enumerate(parts)])
     if isinstance(answer, Unknown):
-        constraints: list[tuple[str, Dim, Dim]] = []
-        last_unknown: Refusal | None = None
-        for part, (column, refusal) in zip(parts, columns, strict=True):
-            if isinstance(part, Unknown):
-                constraints.extend(broadcast_constraints(column))
-                last_unknown = refusal
-        if constraints and last_unknown is not None:
-            all_sizes = [d for s in (left, right) for d in s if not isinstance(d, Run)]
-            facts = ACTIVE.get()
-            if joint_unsat(constraints, sizes=all_sizes, facts=facts):
-                return Refused(last_unknown)
-            if not isinstance(answer.likely, Refused) and joint_unsat(
-                constraints, sizes=all_sizes, facts=facts, assume_large=True
-            ):
-                answer = Unknown(answer.reason, Refused(last_unknown), answer.doubts, answer.partial)
+        by_axis = [
+            (t - rank, broadcast_constraints(column))
+            for t, (part, (column, _)) in enumerate(zip(parts, columns, strict=True))
+            if isinstance(part, Unknown)
+        ]
+        all_sizes = [d for s in (left, right) for d in s if not isinstance(d, Run)]
+        facts = ACTIVE.get()
+
+        def never(axes: tuple[int, ...]) -> Refused:
+            refusal = columns[axes[-1]][1]
+            if len(axes) == 1:
+                return Refused(refusal)
+            message = f"vecdot: shapes {listing} do not broadcast: no sizes fit {at_once(axes)} at once"
+            return Refused(replace(refusal, message=message, axis=None))
+
+        conflict = joint_conflict(by_axis, sizes=all_sizes, facts=facts)
+        if conflict is not None:
+            return never(conflict)
+        if not isinstance(answer.likely, Refused):
+            conflict = joint_conflict(by_axis, sizes=all_sizes, facts=facts, assume_large=True)
+            if conflict is not None:
+                answer = Unknown(answer.reason, never(conflict), answer.doubts, answer.partial)
     kept_pieces: list[Later] = []
     for t, (part, (column, refusal)) in enumerate(zip(parts, columns, strict=True)):
         if t == place:
@@ -768,15 +775,17 @@ def _never_all(
             )
     if len(pending) >= 2:
         kind = "broadcast" if broadcasts else "meet"
-        constraints = [
-            (kind, a, b) for _, _, a, b in pending if not isinstance(a, AnyDim) and not isinstance(b, AnyDim)
+        pairs = [
+            (i, [(kind, a, b)])
+            for i, (_, _, a, b) in enumerate(pending)
+            if not isinstance(a, AnyDim) and not isinstance(b, AnyDim)
         ]
-        if joint_unsat(constraints, sizes=sizes, facts=ACTIVE.get(), assume_large=not proof):
-            x, y, a, b = pending[-1]
+        conflict = joint_conflict(pairs, sizes=sizes, facts=ACTIVE.get(), assume_large=not proof)
+        if conflict is not None:
             return refused(
                 "tensordot-size",
                 f"tensordot: shapes {listing} cannot agree at every summed axis{unless}",
-                sizes=(a, b),
+                sizes=pending[conflict[0]][2:] if len(conflict) == 1 else (),
             )
     return None
 

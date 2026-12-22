@@ -10,6 +10,9 @@ All notable changes to shaperules are recorded in this file. The format follows 
 - One hard query can no longer run for minutes ([#279](https://github.com/sofeikov/shaperules/issues/279)): Z3's exact real-algebra step, whose work `rlimit` does not count, is off, and further bounded passes and two exact checks in Python replace it. A few hard answers become `Unknown`, and more become decided. A chain of nine facts such as `y == a*b + c` takes 0.1 s, where it did not return in a minute.
 - A condition nested 300 levels deep is put to Z3 about 30 times instead of once a level, and an integer too long for Z3 (`dims.can_be("n*n", 10**4400)`) leaves the question undecided instead of raising `ValueError` ([#279](https://github.com/sofeikov/shaperules/issues/279)).
 - Require `z3-solver>=4.12.4` instead of `>=4.12` ([#291](https://github.com/sofeikov/shaperules/issues/291)): 4.12.1 and 4.12.2 import `pkg_resources`, so every Z3-backed answer raised `ModuleNotFoundError` in an environment without `setuptools`.
+- `dims.unequal` asks Z3 when no facts are given, as the other predicates of `dims` do ([#280](https://github.com/sofeikov/shaperules/issues/280)): `sr.matmul(("a", "n*n"), ("2*n+1", "b"))` is `Refused` with `facts=None` as with `facts=Facts()`.
+- A refusal for sizes that fit no value of the names at once names an axis only where that axis fails on its own ([#280](https://github.com/sofeikov/shaperules/issues/280)). Otherwise `Refusal.axis` is `None`, `Refusal.sizes` is empty, and the message lists the axes that conflict: `sr.concatenate([("a+b", "a-b", "k", 1), (10, 3, "m", 1)], axis=3)` says `no sizes make axes 0 and 1 ... agree at once`, where it blamed axis 2.
+- `match_shapes` binds a name the facts fix when the other sizes take it out of its axis ([#280](https://github.com/sofeikov/shaperules/issues/280)): `{"x": ("n", "n*m")}` against `(0, 0)` with `m == 2` binds both.
 
 ## 0.20.1 (2026-12-22)
 

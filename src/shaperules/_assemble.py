@@ -22,6 +22,7 @@ from .dims import (
     can_be,
     equal,
     fmt,
+    fmt_shape,
     normalize,
     prod,
     sub,
@@ -834,17 +835,63 @@ def broadcast_constraints(column: Sequence[Dim], kind: str = "broadcast") -> lis
     return [(kind, named[i], named[j]) for i in range(len(named)) for j in range(i + 1, len(named))]
 
 
-def batch_constraints(a: Sequence[Dim | Run], b: Sequence[Dim | Run]) -> tuple[list[tuple[str, Dim, Dim]], int | None]:
-    """Broadcast constraints over two leading-axis tuples without runs, plus the last constrained axis."""
+AxisConstraints = tuple[int, Sequence[tuple[str, Dim, Dim]]]
+"""An axis, and the constraints its sizes put on the names."""
+
+
+def joint_conflict(
+    axes: Sequence[AxisConstraints],
+    *,
+    sizes: Sequence[Dim] = (),
+    facts: Facts | None = None,
+    assume_large: bool = False,
+) -> tuple[int, ...] | None:
+    """The axes whose constraints no sizes fit at once, or None where some may.
+
+    An axis that fails on its own is given alone, the last such axis first.
+    Otherwise an axis is given only where the others alone are not known
+    to conflict: with `a+b` against 10, `a-b` against 3 and `k` against
+    `m`, the first two axes and not the third.
+    """
+    held = [(axis, constraints) for axis, constraints in axes if constraints]
+
+    def conflict(some: Sequence[AxisConstraints]) -> bool:
+        return joint_unsat([c for _, cs in some for c in cs], sizes=sizes, facts=facts, assume_large=assume_large)
+
+    if not conflict(held):
+        return None
+    for entry in reversed(held):
+        if conflict([entry]):
+            return (entry[0],)
+    for entry in tuple(held):
+        others = [other for other in held if other is not entry]
+        if others and conflict(others):
+            held = others
+    return tuple(axis for axis, _ in held)
+
+
+def at_once(axes: Sequence[int]) -> str:
+    """`axes -2 and -1`, for the message of a refusal that no one axis is to blame for."""
+    return f"axes {', '.join(str(a) for a in axes[:-1])} and {axes[-1]}"
+
+
+def batch_constraints(a: Sequence[Dim | Run], b: Sequence[Dim | Run]) -> list[AxisConstraints]:
+    """Broadcast constraints over two leading-axis tuples without runs, by axis counted from the end."""
     rank = max(len(a), len(b))
-    out: list[tuple[str, Dim, Dim]] = []
-    last_axis: int | None = None
+    out: list[AxisConstraints] = []
     for axis in range(rank):
         back = rank - axis
         column = [cast(Dim, s[len(s) - back]) for s in (a, b) if len(s) >= back]
         if len(column) >= 2 and not any(is_one(d) for d in column) and not equal(column[0], column[1]):
             added = broadcast_constraints(column)
             if added:
-                out.extend(added)
-                last_axis = axis - rank
-    return out, last_axis
+                out.append((axis - rank, added))
+    return out
+
+
+def batch_refusal(name: str, left: Shape, right: Shape, axes: Sequence[int]) -> Refusal:
+    """The refusal of `matmul` or `vecdot` whose leading axes `axes` do not broadcast."""
+    shapes = f"{name}: the leading axes of {fmt_shape(left)} and {fmt_shape(right)} do not broadcast"
+    if len(axes) == 1:
+        return Refusal(f"{name}-batch", shapes, axis=axes[0])
+    return Refusal(f"{name}-batch", f"{shapes}: no sizes fit {at_once(axes)} at once")

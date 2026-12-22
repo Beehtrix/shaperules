@@ -12,11 +12,12 @@ from ._assemble import (
     apart_when_large,
     assemble,
     at_least_when_large,
+    at_once,
     between,
     checked_first,
     first_doubt,
     forced,
-    joint_unsat,
+    joint_conflict,
     meet,
     meet_split,
 )
@@ -815,7 +816,7 @@ def _at_least(shape: Sizes, rank: int) -> Sizes:
 
 def _never_all(
     parts: Sequence[Dim | Run | Outcome[Dim] | Outcome[Shape]], columns: Sequence[tuple[int, Sequence[Dim]]]
-) -> tuple[int, Dim, Dim, str] | None:
+) -> tuple[tuple[int, ...], Dim, Dim, str] | None:
     """Where the sizes that must be equal at each axis fit no value of the names at once.
 
     Each axis may fit on its own, and no size fit them all: `(M, 3)`
@@ -824,7 +825,8 @@ def _never_all(
     from a size by a multiple of it, takes that value at every other axis,
     as `tensordot` takes it for the sizes it sums, until no more are found.
     The first axis whose sizes then never agree is returned, with its two
-    sizes as written and the values, written out; None where there is
+    sizes as written and the values, written out. Where only the axes
+    together show it, all those that take part are; None where there is
     none, where no part is in doubt, and where one is refused already.
 
     Args:
@@ -842,21 +844,30 @@ def _never_all(
     if values:
         for axis, _, a, b in equations:
             if unequal(substitute(a, values), substitute(b, values)):
-                return axis, a, b, ", ".join(f"{name} = {value}" for name, value in values.items())
+                return (axis,), a, b, ", ".join(f"{name} = {value}" for name, value in values.items())
     if len(equations) >= 2:
-        constraints = [
-            ("meet", a, b) for _, _, a, b in equations if not isinstance(a, AnyDim) and not isinstance(b, AnyDim)
-        ]
+        by_axis: dict[int, list[tuple[str, Dim, Dim]]] = {}
+        for axis, _, a, b in equations:
+            if not isinstance(b, AnyDim):
+                by_axis.setdefault(axis, []).append(("meet", a, b))
         all_sizes = [d for _, column in columns for d in column if not isinstance(d, AnyDim)]
-        if joint_unsat(constraints, sizes=all_sizes, facts=ACTIVE.get()):
-            axis, _, a, b = equations[-1]
-            return axis, a, b, ""
+        conflict = joint_conflict(list(by_axis.items()), sizes=all_sizes, facts=ACTIVE.get())
+        if conflict is not None:
+            _, a, b = by_axis[conflict[0]][0]
+            return conflict, a, b, ""
     return None
 
 
-def _join_never(listing: str, axis: int, a: Dim, b: Dim, given: str) -> Refused:
+def _join_never(listing: str, axes: tuple[int, ...], a: Dim, b: Dim, given: str) -> Refused:
     """`concatenate`'s refusal where the sizes of the axes not joined fit no value of the names at once."""
-    detail = f", once the other axes make {given}" if given else ", as the axes cannot all agree at once"
+    if len(axes) > 1:
+        return refused(
+            "join-mismatch",
+            f"concatenate: shapes {listing} differ: no sizes make {at_once(axes)}, "
+            "which are not the axis joined, agree at once",
+        )
+    axis = axes[0]
+    detail = f", once the other axes make {given}" if given else ""
     return refused(
         "join-mismatch",
         f"concatenate: shapes {listing} differ at axis {axis}, which is not the axis joined{detail}",
@@ -865,12 +876,18 @@ def _join_never(listing: str, axis: int, a: Dim, b: Dim, given: str) -> Refused:
     )
 
 
-def _stack_never(listing: str, axis: int, a: Dim, b: Dim, given: str) -> Refused:
+def _stack_never(listing: str, axes: tuple[int, ...], a: Dim, b: Dim, given: str) -> Refused:
     """`stack`'s refusal where the sizes of the shapes fit no value of the names at once."""
-    detail = f"once the other axes make {given}" if given else "the axes cannot all agree at once"
+    if len(axes) > 1:
+        return refused(
+            "stack-mismatch",
+            f"stack: all arrays must have one shape: {listing}; no sizes make {at_once(axes)} agree at once",
+        )
+    axis = axes[0]
+    detail = f" once the other axes make {given}" if given else ""
     return refused(
         "stack-mismatch",
-        f"stack: all arrays must have one shape: {listing}; they differ at axis {axis} {detail}",
+        f"stack: all arrays must have one shape: {listing}; they differ at axis {axis}{detail}",
         axis=axis,
         sizes=(a, b),
     )
