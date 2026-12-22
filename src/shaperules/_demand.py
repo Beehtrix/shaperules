@@ -945,10 +945,18 @@ def _product_backward(
         if out_demand.kind is PatternKind.FIXED and len(out_demand.slots) == 2:
             s0, s1 = out_demand.slots
             if isinstance(left_arg, Ref):
-                ld = numel_demand(s0.dim, facts=facts) if s0.dim is not None else TOP_DEMAND
+                ld = (
+                    numel_demand(s0.dim, facts=facts)
+                    if s0.kind is SlotKind.EXACT and s0.dim is not None
+                    else TOP_DEMAND
+                )
                 out_edges.append((0, left_arg, ld))
             if isinstance(right_arg, Ref):
-                rd = numel_demand(s1.dim, facts=facts) if s1.dim is not None else TOP_DEMAND
+                rd = (
+                    numel_demand(s1.dim, facts=facts)
+                    if s1.kind is SlotKind.EXACT and s1.dim is not None
+                    else TOP_DEMAND
+                )
                 out_edges.append((1, right_arg, rd))
             return out_edges
         return [(loc, ref, TOP_DEMAND) for loc, ref in _operand_refs(step)]

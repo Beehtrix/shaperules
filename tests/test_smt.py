@@ -204,3 +204,27 @@ def test_facts_monotonicity_under_rlimit_fallback() -> None:
     assert _smt.prove_poly(f._stated, dims.dim("n//2 + (n+1)//2"), "==", dims.dim("n")) is True
     assert _smt.prove_divides(f._stated, dims.dim("n*n + n"), 2) is True
     assert _smt.prove_condition(f._stated, compare("n//2 + (n+1)//2", "==", "n")) is True
+
+
+def test_smt_cache_keys_normalized_for_default_and_explicit_rlimit() -> None:
+    # Issue #276: omitted default kwargs vs. explicit rlimit must hit the same lru_cache entry.
+    s0 = (dims.dim("n//2*k"), dims.dim("m*n"))
+    s1 = (dims.dim("2*m"), dims.dim("k*k+1"))
+    cs = (("meet", s0[0], s1[0]), ("meet", s0[1], s1[1]))
+    szs = (s0[0], s0[1], s0[0], s0[1], s1[0], s1[1], dims.dim("k"))
+    _smt._joint_unsat_cached.cache_clear()
+    first = _smt.joint_unsat(cs, sizes=szs, stated=())
+    after_first = _smt._joint_unsat_cached.cache_info()
+    second = _smt.joint_unsat(cs, sizes=szs, stated=(), rlimit=_smt.DEFAULT_RLIMIT)
+    after_second = _smt._joint_unsat_cached.cache_info()
+    assert first == second
+    assert after_second.hits == after_first.hits + 1
+    assert after_second.misses == after_first.misses
+
+    # sr.stack with and without Facts(n >= 1) agree on the #276 case.
+    ops = [("n//2*k", "m*n", ANY), ("n//2*k", "m*n", ANY), ("2*m", "k*k+1", "k")]
+    plain = sr.stack(ops, 0)
+    with_facts = sr.stack(ops, 0, facts=Facts().at_least("n", 1))
+    assert type(plain) is type(with_facts)
+    if isinstance(plain, Refused):
+        assert isinstance(with_facts, Refused) and with_facts.refusal.raises == plain.refusal.raises

@@ -245,8 +245,7 @@ def _collect_names(value: Dim | int, out: set[str]) -> None:
 
 
 @lru_cache(maxsize=2048)
-def check_stated_sat(stated: Stated, *, rlimit: int = DEFAULT_RLIMIT) -> bool | None:
-    """Return True if `stated` is satisfiable, False if unsatisfiable, None if unknown."""
+def _check_stated_sat_cached(stated: Stated, rlimit: int) -> bool | None:
     z3, ctx = _z3()
     env = _Env(z3, ctx)
     solver = _new_solver(z3, ctx, rlimit)
@@ -257,6 +256,11 @@ def check_stated_sat(stated: Stated, *, rlimit: int = DEFAULT_RLIMIT) -> bool | 
     if verdict == "unknown":
         return None
     return verdict == "sat"
+
+
+def check_stated_sat(stated: Stated, *, rlimit: int = DEFAULT_RLIMIT) -> bool | None:
+    """Return True if `stated` is satisfiable, False if unsatisfiable, None if unknown."""
+    return _check_stated_sat_cached(stated, rlimit)
 
 
 def _solve_unique_impl(
@@ -319,14 +323,9 @@ def unique_from_stated(
 
 
 @lru_cache(maxsize=4096)
-def prove_poly(
-    stated: Stated, expr: Dim | int, op: str, rhs: Dim | int = 0, *, rlimit: int = DEFAULT_RLIMIT
+def _prove_poly_cached(
+    stated: Stated, expr: Dim | int, op: str, rhs: Dim | int, rlimit: int
 ) -> bool | None:
-    """Prove `expr op rhs` under `stated`.
-
-    Returns True when it holds for all assignments, False when a
-    counterexample exists, and None when Z3 returns `unknown`.
-    """
     z3, ctx = _z3()
     env = _Env(z3, ctx)
     solver = _new_solver(z3, ctx, rlimit)
@@ -351,10 +350,21 @@ def prove_poly(
         raise ValueError(f"unsupported operator: {op!r}")
     verdict = _check(solver, z3)
     if verdict == "unknown":
-        if constraints and prove_poly((), expr, op, rhs, rlimit=rlimit) is True:
+        if constraints and _prove_poly_cached((), expr, op, rhs, rlimit) is True:
             return True
         return None
     return verdict == "unsat"
+
+
+def prove_poly(
+    stated: Stated, expr: Dim | int, op: str, rhs: Dim | int = 0, *, rlimit: int = DEFAULT_RLIMIT
+) -> bool | None:
+    """Prove `expr op rhs` under `stated`.
+
+    Returns True when it holds for all assignments, False when a
+    counterexample exists, and None when Z3 returns `unknown`.
+    """
+    return _prove_poly_cached(stated, expr, op, rhs, rlimit)
 
 
 def _poly_divides_residues(form: PolyForm, divisor: int) -> bool | None:
@@ -378,10 +388,9 @@ def _poly_divides_residues(form: PolyForm, divisor: int) -> bool | None:
 
 
 @lru_cache(maxsize=2048)
-def prove_divides(
-    stated: Stated, expr: Dim | int, divisor: int, *, rlimit: int = DEFAULT_RLIMIT
+def _prove_divides_cached(
+    stated: Stated, expr: Dim | int, divisor: int, rlimit: int
 ) -> bool | None:
-    """Return True if `divisor` always divides `expr`, False if never, None otherwise."""
     if _is_any(expr):
         return None
     if isinstance(expr, int):
@@ -420,13 +429,19 @@ def prove_divides(
     if never_holds == "unsat":
         return False
     if constraints and (never_fails == "unknown" or never_holds == "unknown"):
-        return prove_divides((), expr, divisor, rlimit=rlimit)
+        return _prove_divides_cached((), expr, divisor, rlimit)
     return None
 
 
+def prove_divides(
+    stated: Stated, expr: Dim | int, divisor: int, *, rlimit: int = DEFAULT_RLIMIT
+) -> bool | None:
+    """Return True if `divisor` always divides `expr`, False if never, None otherwise."""
+    return _prove_divides_cached(stated, expr, divisor, rlimit)
+
+
 @lru_cache(maxsize=2048)
-def prove_condition(stated: Stated, cond: Condition, *, rlimit: int = DEFAULT_RLIMIT) -> bool | None:
-    """Return True if `cond` always holds under `stated`, False if never, None otherwise."""
+def _prove_condition_cached(stated: Stated, cond: Condition, rlimit: int) -> bool | None:
     z3, ctx = _z3()
     env = _Env(z3, ctx)
     solver = _new_solver(z3, ctx, rlimit)
@@ -447,8 +462,13 @@ def prove_condition(stated: Stated, cond: Condition, *, rlimit: int = DEFAULT_RL
     if never == "unsat":
         return False
     if constraints and (always == "unknown" or never == "unknown"):
-        return prove_condition((), cond, rlimit=rlimit)
+        return _prove_condition_cached((), cond, rlimit)
     return None
+
+
+def prove_condition(stated: Stated, cond: Condition, *, rlimit: int = DEFAULT_RLIMIT) -> bool | None:
+    """Return True if `cond` always holds under `stated`, False if never, None otherwise."""
+    return _prove_condition_cached(stated, cond, rlimit)
 
 
 @lru_cache(maxsize=2048)
@@ -474,24 +494,15 @@ def solve_unique(
     return verdict, dict(pairs)
 
 
-@lru_cache(maxsize=2048)
-def joint_unsat(
+@lru_cache(maxsize=4096)
+def _joint_unsat_cached(
     constraints: tuple[Constraint, ...],
-    *,
-    sizes: tuple[Dim | int, ...] = (),
-    stated: Stated = (),
-    assume_large: bool = False,
-    fixed_low_names: frozenset[str] = frozenset(),
-    rlimit: int = DEFAULT_RLIMIT,
+    sizes: tuple[Dim | int, ...],
+    stated: Stated,
+    assume_large: bool,
+    fixed_low_names: frozenset[str],
+    rlimit: int,
 ) -> bool:
-    """Whether `constraints` (under `sizes >= 0` and `stated`) have no solution.
-
-    Each constraint is `(kind, a, b)` where `kind` is `"meet"` (`a == b`),
-    `"broadcast"` (`a == b or a == 1 or b == 1`), or `"broadcast_to"`
-    (`a == b or a == 1`). When `assume_large` is True, free names not in
-    `fixed_low_names` are assumed `>= 2` and non-literal-1 broadcast
-    disjunctions collapse to equality (for sharpening `Unknown.likely`).
-    """
     if not constraints:
         return False
     z3, ctx = _z3()
@@ -506,6 +517,7 @@ def joint_unsat(
             _collect_names(b, free_names)
         for size in sizes:
             _collect_names(size, free_names)
+
     def _can_skip_one(side: Dim | int) -> bool:
         if isinstance(side, int):
             return side != 1
@@ -554,15 +566,28 @@ def joint_unsat(
     if verdict == "unsat":
         return True
     if verdict == "unknown" and stated_exprs:
-        return joint_unsat(
-            constraints,
-            sizes=sizes,
-            stated=(),
-            assume_large=assume_large,
-            fixed_low_names=fixed_low_names,
-            rlimit=rlimit,
-        )
+        return _joint_unsat_cached(constraints, sizes, (), assume_large, fixed_low_names, rlimit)
     return False
+
+
+def joint_unsat(
+    constraints: tuple[Constraint, ...],
+    *,
+    sizes: tuple[Dim | int, ...] = (),
+    stated: Stated = (),
+    assume_large: bool = False,
+    fixed_low_names: frozenset[str] = frozenset(),
+    rlimit: int = DEFAULT_RLIMIT,
+) -> bool:
+    """Whether `constraints` (under `sizes >= 0` and `stated`) have no solution.
+
+    Each constraint is `(kind, a, b)` where `kind` is `"meet"` (`a == b`),
+    `"broadcast"` (`a == b or a == 1 or b == 1`), or `"broadcast_to"`
+    (`a == b or a == 1`). When `assume_large` is True, free names not in
+    `fixed_low_names` are assumed `>= 2` and non-literal-1 broadcast
+    disjunctions collapse to equality (for sharpening `Unknown.likely`).
+    """
+    return _joint_unsat_cached(constraints, sizes, stated, assume_large, fixed_low_names, rlimit)
 
 
 def find_model(

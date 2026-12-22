@@ -2,11 +2,13 @@
 
 All notable changes to shaperules are recorded in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## 0.20.1 (2026-12-21)
+## 0.20.1 (2026-12-22)
 
 ### Fixed
 
 - Fall back to the unconditional `stated=()` Z3 query when a proof query with `Facts` hits `unknown` (such as Z3's `rlimit`, [#273](https://github.com/sofeikov/shaperules/issues/273)): adding `Facts(k >= 1)` to `sr.concatenate([("k*n+1", "k*m+1", 0), ("m", "n//2*n", 0)], -1)` perturbed Z3's nonlinear integer search past `DEFAULT_RLIMIT` and lost the `join-mismatch` refusal proven without facts; `joint_unsat`, `prove_poly`, `prove_divides`, `prove_condition`, and `_solve_unique_impl` now preserve unconditional proofs when `stated` triggers `unknown`.
+- Normalize `@lru_cache` keys across `shaperules._smt` via positional-only cached helpers (`_check_stated_sat_cached`, `_prove_poly_cached`, `_prove_divides_cached`, `_prove_condition_cached`, `_joint_unsat_cached`, [#276](https://github.com/sofeikov/shaperules/issues/276)): calling a proof helper with default keyword arguments vs. explicit `rlimit` no longer splits the cache and triggers non-deterministic Z3 `nlsat` rlimit drift on fallback queries.
+- Restrict `outer` backward demand in `shaperules._demand` to emit `numel_demand` only for `SlotKind.EXACT` slots ([#277](https://github.com/sofeikov/shaperules/issues/277)): `SlotKind.BCAST` slots such as `1|2` allow size `1`, so demanding `numel=2` violated Galois soundness for `sr.outer((1,), (1,))`.
 
 ## 0.20.0 (2026-12-21)
 

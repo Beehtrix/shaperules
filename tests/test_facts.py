@@ -296,6 +296,8 @@ def test_concatenate(operands: list[tuple[str, ...]], axis: int, f: sr.Facts) ->
 
 @RUNS
 @given(st.lists(shapes(max_rank=3), min_size=1, max_size=3), st.integers(-4, 4), facts())
+# Default vs. explicit rlimit split joint_unsat's lru_cache key on Z3 fallback (#276).
+@example([("n//2*k", "m*n", "h1"), ("n//2*k", "m*n", "h1"), ("2*m", "k*k+1", "k")], 0, sr.Facts().at_least("n", 1))
 def test_stack(operands: list[tuple[str, ...]], axis: int, f: sr.Facts) -> None:
     held(lambda **kw: sr.stack([seen(s) for s in operands], axis, **kw), f, operands,
          lambda real: np.stack([empty(s) for s in real], axis=axis))

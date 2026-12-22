@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 import shaperules as sr
@@ -127,6 +127,8 @@ def _check_galois(step: Step, env: dict[str | int, sr.Shape], out_demand: ShapeD
 
 @EXAMPLES
 @given(_CONC_SHAPES, _CONC_SHAPES, _demand_strategy())
+# outer backward demand must only emit numel_demand for SlotKind.EXACT slots, not BCAST (#277).
+@example((1,), (1,), fixed_demand((TOP_SLOT, bcast_slot(2))))
 def test_galois_soundness_broadcast_and_matmul(
     a: tuple[int, ...],
     b: tuple[int, ...],
