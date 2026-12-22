@@ -763,7 +763,8 @@ def backward_demands(
     # 7. Shape-preserving, except axis=None flattens like ravel.
     if rule in ("cumulative", "partition", "argpartition"):
         loc, ref = refs[0]
-        if _argument(step, "axis", None) is None:
+        default_axis = None if rule == "cumulative" else -1
+        if _argument(step, "axis", default_axis) is None:
             vol = _exact_volume(out_demand)
             return [(loc, ref, numel_demand(vol, facts=facts) if vol is not None else TOP_DEMAND)]
         return [(loc, ref, out_demand)]
@@ -1054,6 +1055,9 @@ def _reduce_backward(
             if any(not slot_accepts(s, 1, facts) for s in out_slots):
                 return [(loc, ref, BOT_DEMAND)]
             return [(loc, ref, fixed_demand([drop_slot] * rank, facts=facts))]
+        if rank == 0 and isinstance(axis, int) and not isinstance(axis, bool) and axis in (0, -1):
+            # Forward reductions accept integer axis 0 or -1 on a scalar.
+            return [(loc, ref, fixed_demand([], facts=facts))]
         norm = normalize_axes(axis, rank)
         if isinstance(norm, Refused):
             return [(loc, ref, BOT_DEMAND)]
@@ -1260,6 +1264,8 @@ def _diff_backward(
     loc, ref = _operand_refs(step)[0]
     n = _argument(step, "n", 1)
     axis = _argument(step, "axis", -1)
+    if isinstance(n, int) and not isinstance(n, bool) and n == 0:
+        return [(loc, ref, out_demand if out_demand.kind is PatternKind.FIXED else TOP_DEMAND)]
     if out_demand.kind is not PatternKind.FIXED or not isinstance(n, int) or n < 0 or not isinstance(axis, int):
         return [(loc, ref, TOP_DEMAND)]
     rank = len(out_demand.slots)
@@ -2219,6 +2225,9 @@ _FIELD_ORDER: dict[str, tuple[str, ...]] = {
     "stack": ("arrays", "axis"),
     "broadcast_to": ("shape", "target"),
     "diff": ("shape", "n", "axis"),
+    "cumulative": ("shape", "axis"),
+    "partition": ("shape", "kth", "axis"),
+    "argpartition": ("shape", "kth", "axis"),
     "pad": ("shape", "pad_width"),
     "tile": ("shape", "reps"),
     "repeat": ("shape", "repeats", "axis"),

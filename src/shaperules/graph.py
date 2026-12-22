@@ -414,7 +414,8 @@ def _search_multi_edit(
                 if nxt_key in visited_states:
                     continue
                 visited_states.add(nxt_key)
-                nxt_edits = (*edits, StepEdit(orig_idx, chain.steps[orig_idx], candidate))
+                rebased_candidate = _rebase_step_refs(candidate, mapping)
+                nxt_edits = (*edits, StepEdit(orig_idx, chain.steps[orig_idx], rebased_candidate))
                 heapq.heappush(heap, (cost + 1, serial, nxt_chain, nxt_edits, mapping))
                 serial += 1
 
@@ -660,6 +661,36 @@ def _splice_adapter(chain: Chain, consumer: int, loc: ArgLoc, source_ref: Ref, a
     return Chain(dict(chain.inputs), all_steps, layouts=dict(chain.layouts) if chain.layouts else None)
 
 
+def _rebase_step_refs(step: Step, mapping: Sequence[int | None]) -> Step:
+    """Map integer operand references from expanded-chain to original-chain indices."""
+    def rebase_ref(value: Ref) -> Ref:
+        if not isinstance(value.to, int):
+            return value
+        if value.to >= len(mapping):
+            return value
+        mapped = mapping[value.to]
+        if mapped is not None:
+            return Ref(mapped)
+        for index in range(min(value.to, len(mapping) - 1), -1, -1):
+            previous = mapping[index]
+            if previous is not None:
+                return Ref(previous)
+        return value
+
+    def rebase_value(value: Any) -> Any:
+        if isinstance(value, Ref):
+            return rebase_ref(value)
+        if type(value) is list:
+            return [rebase_value(item) for item in value]
+        if type(value) is tuple:
+            return tuple(rebase_value(item) for item in value)
+        return value
+
+    args = tuple(rebase_value(arg) for arg in step.args)
+    kwargs = {key: rebase_value(val) for key, val in step.kwargs.items()}
+    return Step(step.rule, *args, **kwargs)
+
+
 def _shift_step(step: Step, threshold: int, delta: int) -> Step:
     """Shift integer `Ref` targets `>= threshold` by `+delta`."""
     if delta == 0:
@@ -741,8 +772,10 @@ def _axis_matches(got: Dim | Run, want: Dim | Run, facts: Facts | None) -> bool:
         return want.name is None or (isinstance(got, Run) and got == want)
     if isinstance(got, Run):
         return False
-    if isinstance(want, AnyDim) or isinstance(got, AnyDim):
+    if isinstance(want, AnyDim):
         return True
+    if isinstance(got, AnyDim):
+        return False
     return equal(got, want, facts)
 
 
@@ -759,9 +792,9 @@ def _matches(result: Shape, wanted: Shape, facts: Facts | None = None) -> bool:
         if not all(_axis_matches(g, w, facts) for g, w in zip(result[len(result) - len(tail):], tail, strict=True)):
             return False
         if isinstance(wrun, Run) and wrun.name is not None:
-            have = run_at(result)
-            if have is not None and result[have] != wrun:
+            if len(result) != len(wanted):
                 return False
+            return isinstance(result[at], Run) and result[at] == wrun
         return True
     if len(result) != len(wanted):
         return False

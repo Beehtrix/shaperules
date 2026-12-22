@@ -404,6 +404,73 @@ def test_multi_edit_edits_use_user_chain_and_drop_non_minimal() -> None:
     _hold_repair(chain, found[0])
 
 
+def test_unknown_result_dimension_does_not_satisfy_concrete_expectation() -> None:
+    chain = Chain({"x": (sr.ANY, 3)}, [Step("transpose", Ref("x"), (0, 1))])
+    assert sr.repair_graph(chain, expect=(2, 3)) == ()
+
+
+def test_named_run_boundaries_are_not_expanded_by_other_axes() -> None:
+    chain = Chain({"x": ("*B",)}, [Step("expand_dims", Ref("x"), 0)])
+    assert sr.repair_graph(chain, expect=("*B",)) == ()
+
+
+def test_partition_default_axis_preserves_exact_demand() -> None:
+    chain = Chain(
+        {"x": (2, 3, 4)},
+        [Step("reshape", Ref("x"), (4, 6)), Step("partition", Ref(0), 0)],
+    )
+    found = sr.repair_graph(chain, expect=(2, 12))
+    assert found
+    assert any(
+        isinstance(repair.edits[0], StepEdit)
+        and repair.edits[0].step == 0
+        and repair.edits[0].after == Step("reshape", Ref("x"), (2, 12))
+        for repair in found
+    )
+
+
+def test_diff_zero_order_is_identity_in_backward_demand() -> None:
+    chain = Chain(
+        {"x": (4, 7)},
+        [
+            Step("reduce", Ref("x"), axis=0, keepdims=False),
+            Step("diff", Ref(0), n=0, axis=0, prepend=(1,)),
+        ],
+    )
+    found = sr.repair_graph(chain, expect=(4,))
+    assert found
+    assert any(
+        isinstance(repair.edits[0], StepEdit)
+        and repair.edits[0].after == Step("reduce", Ref("x"), axis=1, keepdims=False)
+        for repair in found
+    )
+
+
+def test_reduce_keepdims_scalar_axis_exception_in_backward_demand() -> None:
+    chain = Chain(
+        {"x": (1,)},
+        [
+            Step("squeeze", Ref("x"), axis=2),
+            Step("reduce", Ref(0), axis=0, keepdims=True),
+        ],
+    )
+    found = sr.repair_graph(chain, expect=())
+    assert found
+    assert any(
+        isinstance(repair.edits[0], StepEdit)
+        and repair.edits[0].after == Step("squeeze", Ref("x"), axis=0)
+        for repair in found
+    )
+
+
+def test_rebased_step_edit_references_use_original_chain() -> None:
+    from shaperules.graph import _rebase_step_refs
+
+    step = Step("transpose", Ref(1), (1, 0))
+    rebased = _rebase_step_refs(step, (None, 0, 1))
+    assert rebased == Step("transpose", Ref(0), (1, 0))
+
+
 def test_validation_errors() -> None:
     chain = Chain({"x": (2, 3)}, [Step("transpose", Ref("x"))])
     with pytest.raises(ValueError):
