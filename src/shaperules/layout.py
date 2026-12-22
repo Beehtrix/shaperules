@@ -31,7 +31,7 @@ from functools import partial
 from math import gcd
 from typing import Any, cast
 
-from . import _cases, _slices, forms
+from . import _cases, _diophantine, _slices, forms
 from . import axes as _axes
 from . import indexing as _indexing
 from . import reshaping as _reshaping
@@ -52,6 +52,7 @@ from .dims import (
     add,
     at_least,
     at_most,
+    bounds,
     can_be,
     dim_or_int,
     equal,
@@ -640,6 +641,11 @@ def overlap(a: Layout, b: Layout, *, facts: Facts | None = None) -> Outcome[bool
         if not found:
             return Known(True)
         doubts.append(f"the element at offset {_show(first.offset)} is in both if " + " and ".join(found))
+    dio_verdict, dio_doubts = _overlap_diophantine(a, b)
+    if dio_verdict is not None:
+        return Known(dio_verdict)
+    if not doubts and dio_doubts:
+        doubts.extend(dio_doubts)
     reason = "the layouts are not proven apart"
     if doubts:
         reason += "; " + min(doubts, key=len)
@@ -649,6 +655,118 @@ def overlap(a: Layout, b: Layout, *, facts: Facts | None = None) -> Outcome[bool
             " and no element is proven to be in both"
         )
     return Unknown(reason, Known(True))
+
+
+def _overlap_diophantine(a: Layout, b: Layout) -> tuple[bool | None, list[str]]:
+    """Run Layer 1 (EEA, coalescing, block decomposition) and Layer 2 (QF_LIA) overlap checks."""
+    axes_a, nonempty_a = _diophantine.normalize_overlap_axes(a.shape, a.strides)
+    axes_b, nonempty_b = _diophantine.normalize_overlap_axes(b.shape, b.strides)
+    return _overlap_axes(axes_a, axes_b, a.offset, b.offset, nonempty_a and nonempty_b, depth=0)
+
+
+def _overlap_axes(
+    axes_a: list[_diophantine.OverlapAxis],
+    axes_b: list[_diophantine.OverlapAxis],
+    offset_a: Stride,
+    offset_b: Stride,
+    dropped_nonempty: bool,
+    *,
+    depth: int,
+) -> tuple[bool | None, list[str]]:
+    if depth > 0:
+        sub_a = Layout(tuple(d for d, _ in axes_a), tuple(s for _, s in axes_a), offset_a)
+        sub_b = Layout(tuple(d for d, _ in axes_b), tuple(s for _, s in axes_b), offset_b)
+        one, two = _span(sub_a), _span(sub_b)
+        if _apart(one, two) or _apart(two, one) or _separated(sub_a, sub_b):
+            return False, []
+        if dropped_nonempty:
+            for first, other in ((sub_a, sub_b), (sub_b, sub_a)):
+                found = _shared(first, other)
+                if found is not None and not found:
+                    return True, []
+
+    doubts: list[str] = []
+    if len(axes_a) <= 1 and len(axes_b) <= 1:
+        d_a, s_a = axes_a[0] if axes_a else (1, 0)
+        d_b, s_b = axes_b[0] if axes_b else (1, 0)
+        if isinstance(s_a, int) and isinstance(s_b, int):
+            res = _diophantine.solve_1d(d_a, s_a, offset_a, d_b, s_b, offset_b, order="any")
+            if res.verdict is False:
+                return False, []
+            if res.verdict is True and dropped_nonempty:
+                return True, []
+            if res.witness is not None and depth == 0:
+                wi, wj = res.witness
+                where = add(offset_a, mul(s_a, wi))
+                needs = _in_bounds((d_a,), (wi,)) + _in_bounds((d_b,), (wj,))
+                left = _unproven(needs)
+                if left:
+                    doubts.append(f"the element at offset {_show(where)} is in both if " + " and ".join(left))
+
+    if depth < 4 and len(axes_a) + len(axes_b) >= 2:
+        delta = sub(offset_b, offset_a)
+        split = _diophantine.block_decompose_overlap(axes_a, axes_b, delta, _quotient)
+        if split is not None:
+            (out_a, out_b, q_d), (in_a, in_b, r_d) = split
+            out_a_n, out_ne_a = _diophantine.normalize_overlap_axes(
+                tuple(d for d, _ in out_a), tuple(s for _, s in out_a)
+            )
+            out_b_n, out_ne_b = _diophantine.normalize_overlap_axes(
+                tuple(d for d, _ in out_b), tuple(s for _, s in out_b)
+            )
+            out_nonempty = dropped_nonempty and out_ne_a and out_ne_b
+            out_res, _ = _overlap_axes(out_a_n, out_b_n, 0, q_d, out_nonempty, depth=depth + 1)
+            if out_res is False:
+                return False, []
+            in_a_n, in_ne_a = _diophantine.normalize_overlap_axes(
+                tuple(d for d, _ in in_a), tuple(s for _, s in in_a)
+            )
+            in_b_n, in_ne_b = _diophantine.normalize_overlap_axes(
+                tuple(d for d, _ in in_b), tuple(s for _, s in in_b)
+            )
+            in_res, _ = _overlap_axes(in_a_n, in_b_n, 0, r_d, dropped_nonempty and in_ne_a and in_ne_b, depth=depth + 1)
+            if in_res is False:
+                return False, []
+            if out_res is True and in_res is True and dropped_nonempty:
+                return True, []
+
+    if dropped_nonempty and (len(axes_a) > 1 or len(axes_b) > 1):
+        if all(at_least(d, 1) for d, _ in axes_a) and all(at_least(d, 1) for d, _ in axes_b):
+            cands_a = axes_a if axes_a else [(1, 0)]
+            cands_b = axes_b if axes_b else [(1, 0)]
+            for d_a, s_a in cands_a:
+                if not isinstance(s_a, int):
+                    continue
+                for d_b, s_b in cands_b:
+                    if not isinstance(s_b, int):
+                        continue
+                    if _diophantine.solve_1d(d_a, s_a, offset_a, d_b, s_b, offset_b, order="any").verdict is True:
+                        return True, []
+
+    if (
+        len(axes_a) + len(axes_b) <= _diophantine.MAX_DIOPHANTINE_AXES
+        and not isinstance(offset_a, AnyDim)
+        and not isinstance(offset_b, AnyDim)
+        and all(not isinstance(d, AnyDim) and isinstance(s, int) for d, s in axes_a)
+        and all(not isinstance(d, AnyDim) and isinstance(s, int) for d, s in axes_b)
+    ):
+        from . import _smt
+
+        active = ACTIVE.get()
+        stated = active._stated if active is not None else ()
+        shape_a = tuple(d for d, _ in axes_a)
+        strides_a = tuple(cast(int, s) for _, s in axes_a)
+        shape_b = tuple(d for d, _ in axes_b)
+        strides_b = tuple(cast(int, s) for _, s in axes_b)
+        lows_a = tuple(bounds(d)[0] or 0 for d in shape_a)
+        lows_b = tuple(bounds(d)[0] or 0 for d in shape_b)
+        verdict = _smt.layout_overlap_smt(
+            shape_a, strides_a, offset_a, shape_b, strides_b, offset_b, stated, lows_a, lows_b, dropped_nonempty
+        )
+        if verdict is not None:
+            return verdict, []
+
+    return None, doubts
 
 
 def _span(layout: Layout) -> tuple[Stride, Stride] | None:
@@ -952,12 +1070,130 @@ def in_place(target: Layout, operand: Layout, *, facts: Facts | None = None) -> 
             f"the step at {_index_text(step)} reads the element the step at {_index_text(earlier)} wrote if "
             + " and ".join(left)
         )
+    dio_verdict, dio_doubts = _in_place_diophantine(target, reader, once=once, same_reads=_same_reads(target, reader))
+    if dio_verdict is not None:
+        return Known(dio_verdict)
+    if not doubts and dio_doubts:
+        doubts.extend(dio_doubts)
     reason = "the loop in place is not proven safe"
     if doubts:
         reason += "; " + min(doubts, key=len)
     else:
         reason += ": the two may share an element, and no step is proven to read one an earlier step wrote"
     return Unknown(reason, Known(False))
+
+
+def _in_place_diophantine(
+    target: Layout,
+    reader: Layout,
+    *,
+    once: bool,
+    same_reads: bool,
+) -> tuple[bool | None, list[str]]:
+    """Run Layer 1 (EEA, coalescing, block decomposition) and Layer 2 (QF_LIA) `in_place` checks."""
+    axes, dropped_nonempty = _diophantine.normalize_in_place_axes(target.shape, target.strides, reader.strides)
+    return _in_place_axes(
+        axes,
+        target.offset,
+        reader.offset,
+        dropped_nonempty,
+        target_waw_safe=once or same_reads,
+        depth=0,
+    )
+
+
+def _in_place_axes(
+    axes: list[_diophantine.InPlaceAxis],
+    offset_t: Stride,
+    offset_r: Stride,
+    dropped_nonempty: bool,
+    *,
+    target_waw_safe: bool,
+    depth: int,
+) -> tuple[bool | None, list[str]]:
+    if not axes:
+        return True, []
+    doubts: list[str] = []
+    if len(axes) == 1:
+        d, t_s, r_s = axes[0]
+        if isinstance(t_s, int) and isinstance(r_s, int):
+            res = _diophantine.solve_1d(d, t_s, offset_t, d, r_s, offset_r, order="lt")
+            if res.verdict is False and (target_waw_safe or t_s != 0):
+                return True, []
+            if res.verdict is True and dropped_nonempty:
+                return False, []
+            if res.witness is not None and depth == 0:
+                wi, wj = res.witness
+                needs = _in_bounds((d,), (wj,)) + _in_bounds((d,), (wi,))
+                gap = sub(wj, wi)
+                needs.append((add(gap, -1), f"{_show(gap)} is at least 1"))
+                left = _unproven(needs)
+                if left:
+                    doubts.append(
+                        f"the step at {_index_text((wj,))} reads the element the step at {_index_text((wi,))} wrote if "
+                        + " and ".join(left)
+                    )
+
+    if depth < 4 and len(axes) >= 2:
+        delta = sub(offset_r, offset_t)
+        split = _diophantine.block_decompose_in_place(axes, delta, _quotient)
+        if split is not None:
+            outer, q_d, inner, r_d, target_nonwrapping = split
+            outer_t = Layout(tuple(d for d, _, _ in outer), tuple(st for _, st, _ in outer), 0)
+            outer_r = Layout(tuple(d for d, _, _ in outer), tuple(sr for _, _, sr in outer), q_d)
+            inner_t = Layout(tuple(d for d, _, _ in inner), tuple(st for _, st, _ in inner), 0)
+            inner_r = Layout(tuple(d for d, _, _ in inner), tuple(sr for _, _, sr in inner), r_d)
+            sub_waw_safe = target_waw_safe or (target_nonwrapping and _once(outer_t) and _once(inner_t))
+            out_a_n, out_ne_a = _diophantine.normalize_overlap_axes(outer_t.shape, outer_t.strides)
+            out_b_n, out_ne_b = _diophantine.normalize_overlap_axes(outer_r.shape, outer_r.strides)
+            out_ov, _ = _overlap_axes(out_a_n, out_b_n, 0, q_d, dropped_nonempty and out_ne_a and out_ne_b, depth=1)
+            in_a_n, in_ne_a = _diophantine.normalize_overlap_axes(inner_t.shape, inner_t.strides)
+            in_b_n, in_ne_b = _diophantine.normalize_overlap_axes(inner_r.shape, inner_r.strides)
+            in_ov, _ = _overlap_axes(in_a_n, in_b_n, 0, r_d, dropped_nonempty and in_ne_a and in_ne_b, depth=1)
+            if sub_waw_safe and (out_ov is False or in_ov is False):
+                return True, []
+            out_raw, _ = _in_place_axes(outer, 0, q_d, dropped_nonempty, target_waw_safe=True, depth=depth + 1)
+            in_raw, _ = _in_place_axes(inner, 0, r_d, dropped_nonempty, target_waw_safe=True, depth=depth + 1)
+            out_same: bool | None = None
+            if len(outer) == 1:
+                od, ost, osr = outer[0]
+                if isinstance(ost, int) and isinstance(osr, int):
+                    out_same = _diophantine.solve_1d(od, ost - osr, 0, 1, 0, q_d, order="any").verdict
+            if sub_waw_safe and out_raw is True and (in_raw is True or out_same is False):
+                return True, []
+            if dropped_nonempty and (
+                (out_raw is False and in_ov is True) or (out_same is True and in_raw is False)
+            ):
+                return False, []
+
+    if dropped_nonempty and len(axes) >= 2 and all(at_least(d, 1) for d, _, _ in axes):
+        for d, t_s, r_s in axes:
+            if not isinstance(t_s, int) or not isinstance(r_s, int):
+                continue
+            if _diophantine.solve_1d(d, t_s, offset_t, d, r_s, offset_r, order="lt").verdict is True:
+                return False, []
+
+    if (
+        1 <= len(axes) <= 4
+        and not isinstance(offset_t, AnyDim)
+        and not isinstance(offset_r, AnyDim)
+        and all(not isinstance(d, AnyDim) and isinstance(st, int) and isinstance(sr, int) for d, st, sr in axes)
+    ):
+        from . import _smt
+
+        active = ACTIVE.get()
+        stated = active._stated if active is not None else ()
+        shape = tuple(d for d, _, _ in axes)
+        strides_t = tuple(cast(int, st) for _, st, _ in axes)
+        strides_r = tuple(cast(int, sr) for _, _, sr in axes)
+        lows = tuple(bounds(d)[0] or 0 for d in shape)
+        verdict = _smt.layout_in_place_smt(
+            shape, strides_t, offset_t, strides_r, offset_r, stated, lows, dropped_nonempty, not target_waw_safe
+        )
+        if verdict is not None:
+            return verdict, []
+
+    return None, doubts
 
 
 def _same_reads(target: Layout, reader: Layout) -> bool:
@@ -1010,13 +1246,21 @@ def _written_twice(target: Layout, reader: Layout) -> list[tuple[list[Stride], l
             if b == a or equal(target.strides[b], 0):
                 continue
             q = _quotient(target.strides[b], target.strides[a])
-            if q == 0 or sub(target.strides[b], mul(q, target.strides[a])) != 0:
+            if q != 0 and sub(target.strides[b], mul(q, target.strides[a])) == 0:
+                # q steps along a reach what one step along b does.
+                if never_negative(q):
+                    tried(unit(b, 1), unit(a, q))
+                elif never_positive(q):
+                    tried([0] * rank, unit(b, 1, unit(a, neg(q))))
                 continue
-            # q steps along a reach what one step along b does.
-            if never_negative(q):
-                tried(unit(b, 1), unit(a, q))
-            elif never_positive(q):
-                tried([0] * rank, unit(b, 1, unit(a, neg(q))))
+            sa, sb = target.strides[a], target.strides[b]
+            if a < b and isinstance(sa, int) and isinstance(sb, int):
+                (ia, ib), (ja, jb) = _diophantine.self_collision_2d(sa, sb)
+                first: list[Stride] = [0] * rank
+                second: list[Stride] = [0] * rank
+                first[a], first[b] = ia, ib
+                second[a], second[b] = ja, jb
+                tried(first, second)
     return out
 
 
@@ -1082,7 +1326,17 @@ def _once(layout: Layout) -> bool:
         else:
             return False
     axes.sort(key=lambda axis: _weight(axis[1]), reverse=True)
-    return _rising(tuple(d for d, _ in axes), [s for _, s in axes])
+    if _rising(tuple(d for d, _ in axes), [s for _, s in axes]):
+        return True
+    if (
+        len(axes) == 2
+        and isinstance(axes[0][1], int)
+        and isinstance(axes[1][1], int)
+        and axes[0][1] != 0
+        and axes[1][1] != 0
+    ):
+        return _diophantine.is_2d_injective(axes[0][0], axes[0][1], axes[1][0], axes[1][1])
+    return False
 
 
 def _rising(shape: Sizes, strides: Sequence[Stride]) -> bool:

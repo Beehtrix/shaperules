@@ -166,9 +166,9 @@ Known(value=False)
 
 ```
 
-Two proofs give `Known(False)`. The ranges of offsets the two layouts reach can be apart, as for `u[:3]` and `u[3:]`. Or the difference of their first offsets is not a multiple of a divisor common to every stride, as for `u[::2]` and `u[1::2]`: whatever `n` is, one holds the even offsets and the other the odd ones. The divisor can be a formula, so the columns `a[:, 0]` and `a[:, 1]` of an `(n, m)` array, of stride `m` and first offsets 1 apart, are apart once `m` is at least 2.
+Two fast proofs give `Known(False)`: apart offset ranges (`u[:3]` and `u[3:]`), or a stride divisor separating the first offsets (`u[::2]` and `u[1::2]`, or columns `a[:, 0]` and `a[:, 1]` with stride `m`). Beyond those, a bounded linear Diophantine solver (extended Euclidean algorithm with parameter interval intersection, contiguous axis coalescing, and modular block decomposition along a shared stride unit) proves disjointness and non-first collisions for 1D and symbolic-stride views such as `Layout((2,), (2,), 0)` against `Layout((2,), (3,), 1)`, `u[1::2]` against `u[::3]`, `a[::2]` against `a[1::2]`, and `a[:, ::2]` against `a[:, 1::2]`. Remaining integer-stride layouts with at most 8 total active axes fall back to a gated Z3 QF_LIA check.
 
-`Known(True)` needs an element named in both: the first element of one layout, at an index of the other that is in bounds for every assignment. Anything else is `Unknown`, and the reason says which element would settle it:
+`Known(True)` needs a proven element in both, either from the first element of one layout, from the 1D Diophantine solver, from block decomposition, or from a minimal-index witness verified universally with Z3. Anything else is `Unknown`, and the reason says which element would settle it:
 
 ```python
 >>> inner, left = view(slice(1, -1)), view(slice(None, -2))
@@ -181,7 +181,7 @@ Unknown(reason='the layouts are not proven apart; the element at offset 0 is in 
 
 ```
 
-The likely reading of an `Unknown` here is always `True`. It is the safe one for a client deciding whether to copy, not a claim that the views meet: two views the proofs miss are `Unknown` too, however large the sizes. [Layouts: design](../internals/layouts.md#what-the-proofs-miss) lists what they miss, such as every other row of a matrix against the rows between.
+The likely reading of an `Unknown` here is always `True`. It is the safe one for a client deciding whether to copy, not a claim that the views meet: pairs the proofs miss are `Unknown` too, however large the sizes. [Layouts: design](../internals/layouts.md#what-the-proofs-miss) lists what remains outside the solver.
 
 ## Loops in place
 
@@ -220,7 +220,7 @@ The operand is broadcast to the target's shape as an assignment broadcasts its r
 
 `Known(True)` has these proofs. The loop has at most one step. The two share no element, as `overlap` proves, and the target holds each element once, or two steps that write one element read one element. Each step reads the element it writes. The target's elements rise in the buffer in C order, and each step reads at or past the element it writes, as for `u[:-1] = u[1:]`; or they fall, and it reads at or before. Or the operand's strides are the target's, and the first axis on which a step and the step that writes what it reads differ says the reader comes first; that covers views whose axes run in opposite directions, such as rows reversed and columns not.
 
-`Known(False)` needs a step named that reads what an earlier step wrote, or two steps named that write one element from two, for every assignment. Anything else is `Unknown`, and the reason names the pair of steps that would settle it:
+`Known(False)` needs a step named that reads what an earlier step wrote, or two steps named that write one element from two, for every assignment. When the fast checks leave `in_place` undecided, it reuses the same Diophantine solver (with `i < j`), exact 2D GCD target injectivity/self-collision, block decomposition (solving cases like `a[::-1] = a[0]`), and a gated Z3 QF_LIA check for integer-stride layouts of active rank at most 4. Anything else is `Unknown`, and the reason names the pair of steps that would settle it:
 
 ```python
 >>> two = sr.Facts().at_least("n", 2)

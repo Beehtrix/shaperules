@@ -403,3 +403,27 @@ def test_a_target_that_writes_an_element_twice_from_one_element() -> None:
     assert held_strided(L.Layout((3,), (0,)), L.Layout((1,), (0,), 4)) == Known(True)
     # A view of a C-order array holds each element once, even where a stride may be 0 at no element.
     assert L.in_place(L.c_order(("m", "m")), L.Layout(("m", "m"), ("m", 1), "m*m")) == Known(True)
+
+
+def test_diophantine_in_place_reproducers() -> None:
+    # 1D concrete disjoint (behind), same-step only, and non-first RAW.
+    assert held_strided(L.Layout((2,), (3,), 1), L.Layout((2,), (2,), 0)) == Known(True)
+    assert held_strided(L.Layout((3,), (3,), 0), L.Layout((3,), (2,), 1)) == Known(True)
+    assert held_strided(L.Layout((4,), (3,), 1), L.Layout((4,), (2,), 0)) == Known(False)
+    # 1D symbolic non-first RAW hazard.
+    assert (
+        L.in_place(L.Layout(("n",), (3,), 1), L.Layout(("n",), (2,), 0), facts=sr.Facts().at_least("n", 3))
+        == Known(False)
+    )
+    # 2D coprime injective target and self-colliding target.
+    assert held_strided(L.Layout((3, 2), (2, 3), 0), L.Layout((3, 2), (1, 1), 10)) == Known(True)
+    assert held_strided(L.Layout((4, 3), (2, 3), 0), L.Layout((4, 3), (1, 0), 20)) == Known(False)
+    # 2D block-decomposed reversed rows written from row 0.
+    f = sr.Facts().at_least("n", 4).at_least("m", 4)
+    a = L.c_order(("n", "m"))
+    assert L.in_place(view(a, slice(None, None, -1), f), view(a, 0, f), facts=f) == Known(True)
+    # Self-aliasing symbolic target becomes Known(False) once n >= 2.
+    assert (
+        L.in_place(L.Layout(("n", "n"), (1, 1)), L.Layout(("n", "n"), (1, 1)), facts=sr.Facts().at_least("n", 2))
+        == Known(False)
+    )

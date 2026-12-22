@@ -563,3 +563,282 @@ def find_model(
         return None
     model = solver.model()
     return {name: _eval_int(model, var) for name, var in sorted(env.vars.items())}
+
+
+def _lex_lt(z3: Any, ctx: Any, xs: Sequence[Any], ys: Sequence[Any]) -> Any:
+    """Strict lexicographic order `xs < ys` over integer Z3 expressions."""
+    clauses: list[Any] = []
+    prefix: list[Any] = []
+    for x, y in zip(xs, ys, strict=True):
+        clauses.append(_and(z3, ctx, [*prefix, x < y]))
+        prefix.append(x == y)
+    return _or(z3, ctx, clauses)
+
+
+def _addr_expr(offset: Dim | int, strides: tuple[int, ...], indices: Sequence[Any], env: _Env) -> Any:
+    """Build the Z3 expression `offset + sum(s * idx)`."""
+    total = to_z3(offset, env)
+    for s, idx in zip(strides, indices, strict=True):
+        if s == 0:
+            continue
+        term = idx if s == 1 else -idx if s == -1 else s * idx
+        total = total + term
+    return total
+
+
+def _eval_concrete_addr(offset: Dim | int, strides: tuple[int, ...], values: Sequence[int]) -> Dim | int:
+    """Compute `offset + sum(s * v)` as `int` or `PolyForm` without importing `dims`."""
+    shift = sum(s * v for s, v in zip(strides, values, strict=True))
+    if isinstance(offset, int):
+        return offset + shift
+    assert isinstance(offset, PolyForm)
+    if shift == 0:
+        return offset
+    out = forms.add(offset, forms.const(shift))
+    const = forms.as_constant(out)
+    return out if const is None else const
+
+
+def _verify_bounds_universal(stated: Stated, shape: tuple[Dim | int, ...], indices: Sequence[int], rlimit: int) -> bool:
+    for d, idx in zip(shape, indices, strict=True):
+        if idx < 0:
+            return False
+        if isinstance(d, int):
+            if idx >= d:
+                return False
+        elif prove_poly(stated, d, ">", idx, rlimit=rlimit) is not True:
+            return False
+    return True
+
+
+def _overlap_witness_universal(
+    shape_a: tuple[Dim | int, ...],
+    strides_a: tuple[int, ...],
+    offset_a: Dim | int,
+    shape_b: tuple[Dim | int, ...],
+    strides_b: tuple[int, ...],
+    offset_b: Dim | int,
+    stated: Stated,
+    lows_a: tuple[int, ...],
+    lows_b: tuple[int, ...],
+    rlimit: int,
+) -> bool:
+    if not all(lo >= 1 for lo in lows_a) or not all(lo >= 1 for lo in lows_b):
+        return False
+    z3, ctx = _z3()
+    env = _Env(z3, ctx)
+    solver = _new_solver(z3, ctx, rlimit)
+    ia = [z3.Int(f"wi:{k}", ctx=ctx) for k in range(len(shape_a))]
+    ib = [z3.Int(f"wj:{k}", ctx=ctx) for k in range(len(shape_b))]
+    stated_exprs = stated_to_z3(stated, env)
+    addr_a = _addr_expr(offset_a, strides_a, ia, env)
+    addr_b = _addr_expr(offset_b, strides_b, ib, env)
+    solver.add(env.nonneg())
+    solver.add(stated_exprs)
+    for var, lo in zip(ia, lows_a, strict=True):
+        solver.add(var >= 0, var < lo)
+    for var, lo in zip(ib, lows_b, strict=True):
+        solver.add(var >= 0, var < lo)
+    solver.add(addr_a == addr_b)
+    if _check(solver, z3) != "sat":
+        return False
+    model = solver.model()
+    vals_a = [_eval_int(model, var) for var in ia]
+    vals_b = [_eval_int(model, var) for var in ib]
+    if not _verify_bounds_universal(stated, shape_a, vals_a, rlimit):
+        return False
+    if not _verify_bounds_universal(stated, shape_b, vals_b, rlimit):
+        return False
+    lhs = _eval_concrete_addr(offset_a, strides_a, vals_a)
+    rhs = _eval_concrete_addr(offset_b, strides_b, vals_b)
+    return prove_poly(stated, lhs, "==", rhs, rlimit=rlimit) is True
+
+
+@lru_cache(maxsize=2048)
+def layout_overlap_smt(
+    shape_a: tuple[Dim | int, ...],
+    strides_a: tuple[int, ...],
+    offset_a: Dim | int,
+    shape_b: tuple[Dim | int, ...],
+    strides_b: tuple[int, ...],
+    offset_b: Dim | int,
+    stated: Stated,
+    lows_a: tuple[int, ...],
+    lows_b: tuple[int, ...],
+    all_dropped_nonempty: bool,
+    *,
+    rlimit: int = DEFAULT_RLIMIT,
+) -> bool | None:
+    """Decide overlap for small-rank integer-stride layouts via QF_LIA.
+
+    Returns `False` when no valid collision exists, `True` when a collision is
+    guaranteed for every valid assignment, or `None` when undecided.
+    """
+    if len(shape_a) + len(shape_b) > 8:
+        return None
+    if _is_any(offset_a) or _is_any(offset_b):
+        return None
+    if any(_is_any(d) for d in shape_a) or any(_is_any(d) for d in shape_b):
+        return None
+    z3, ctx = _z3()
+    env = _Env(z3, ctx)
+    solver = _new_solver(z3, ctx, rlimit)
+    ia = [z3.Int(f"i:{k}", ctx=ctx) for k in range(len(shape_a))]
+    ib = [z3.Int(f"j:{k}", ctx=ctx) for k in range(len(shape_b))]
+    stated_exprs = stated_to_z3(stated, env)
+    bounds_a = [z3.And(var >= 0, var < to_z3(d, env)) for var, d in zip(ia, shape_a, strict=True)]
+    bounds_b = [z3.And(var >= 0, var < to_z3(d, env)) for var, d in zip(ib, shape_b, strict=True)]
+    addr_a = _addr_expr(offset_a, strides_a, ia, env)
+    addr_b = _addr_expr(offset_b, strides_b, ib, env)
+    solver.add(env.nonneg())
+    solver.add(stated_exprs)
+    solver.add(bounds_a)
+    solver.add(bounds_b)
+    solver.add(addr_a == addr_b)
+    verdict = _check(solver, z3)
+    if verdict == "unsat":
+        return False
+    if verdict != "sat":
+        return None
+    has_sym = any(isinstance(v, PolyForm) for v in (*shape_a, *shape_b, offset_a, offset_b))
+    if not has_sym:
+        return True if all_dropped_nonempty else None
+    if all_dropped_nonempty and _overlap_witness_universal(
+        shape_a, strides_a, offset_a, shape_b, strides_b, offset_b, stated, lows_a, lows_b, rlimit
+    ):
+        return True
+    return None
+
+
+def _in_place_witness_universal(
+    shape: tuple[Dim | int, ...],
+    strides_t: tuple[int, ...],
+    offset_t: Dim | int,
+    strides_r: tuple[int, ...],
+    offset_r: Dim | int,
+    stated: Stated,
+    lows: tuple[int, ...],
+    hazard: Literal["raw", "waw"],
+    rlimit: int,
+) -> bool:
+    if not all(lo >= 1 for lo in lows):
+        return False
+    z3, ctx = _z3()
+    env = _Env(z3, ctx)
+    solver = _new_solver(z3, ctx, rlimit)
+    rank = len(shape)
+    ix = [z3.Int(f"wi:{k}", ctx=ctx) for k in range(rank)]
+    jx = [z3.Int(f"wj:{k}", ctx=ctx) for k in range(rank)]
+    stated_exprs = stated_to_z3(stated, env)
+    solver.add(env.nonneg())
+    solver.add(stated_exprs)
+    for vi, vj, lo in zip(ix, jx, lows, strict=True):
+        solver.add(vi >= 0, vi < lo, vj >= 0, vj < lo)
+    solver.add(_lex_lt(z3, ctx, ix, jx))
+    ti = _addr_expr(offset_t, strides_t, ix, env)
+    if hazard == "raw":
+        rj = _addr_expr(offset_r, strides_r, jx, env)
+        solver.add(ti == rj)
+    else:
+        tj = _addr_expr(offset_t, strides_t, jx, env)
+        ri = _addr_expr(offset_r, strides_r, ix, env)
+        rj = _addr_expr(offset_r, strides_r, jx, env)
+        solver.add(ti == tj, ri != rj)
+    if _check(solver, z3) != "sat":
+        return False
+    model = solver.model()
+    vals_i = [_eval_int(model, var) for var in ix]
+    vals_j = [_eval_int(model, var) for var in jx]
+    if not _verify_bounds_universal(stated, shape, vals_i, rlimit):
+        return False
+    if not _verify_bounds_universal(stated, shape, vals_j, rlimit):
+        return False
+    lhs_t = _eval_concrete_addr(offset_t, strides_t, vals_i)
+    if hazard == "raw":
+        rhs_r = _eval_concrete_addr(offset_r, strides_r, vals_j)
+        return prove_poly(stated, lhs_t, "==", rhs_r, rlimit=rlimit) is True
+    rhs_t = _eval_concrete_addr(offset_t, strides_t, vals_j)
+    lhs_r = _eval_concrete_addr(offset_r, strides_r, vals_i)
+    rhs_r = _eval_concrete_addr(offset_r, strides_r, vals_j)
+    return (
+        prove_poly(stated, lhs_t, "==", rhs_t, rlimit=rlimit) is True
+        and prove_poly(stated, lhs_r, "!=", rhs_r, rlimit=rlimit) is True
+    )
+
+
+@lru_cache(maxsize=2048)
+def layout_in_place_smt(
+    shape: tuple[Dim | int, ...],
+    strides_t: tuple[int, ...],
+    offset_t: Dim | int,
+    strides_r: tuple[int, ...],
+    offset_r: Dim | int,
+    stated: Stated,
+    lows: tuple[int, ...],
+    all_dropped_nonempty: bool,
+    check_waw: bool,
+    *,
+    rlimit: int = DEFAULT_RLIMIT,
+) -> bool | None:
+    """Decide C-order `in_place` safety for small-rank integer-stride layouts via QF_LIA.
+
+    Returns `True` when no RAW (or WAW, if `check_waw`) hazard exists,
+    `False` when a hazard holds for every valid assignment, or `None` when
+    undecided.
+    """
+    rank = len(shape)
+    if rank == 0 or rank > 4:
+        return None
+    if _is_any(offset_t) or _is_any(offset_r) or any(_is_any(d) for d in shape):
+        return None
+    z3, ctx = _z3()
+    env = _Env(z3, ctx)
+    ix = [z3.Int(f"i:{k}", ctx=ctx) for k in range(rank)]
+    jx = [z3.Int(f"j:{k}", ctx=ctx) for k in range(rank)]
+    stated_exprs = stated_to_z3(stated, env)
+    box = [
+        z3.And(vi >= 0, vi < to_z3(d, env), vj >= 0, vj < to_z3(d, env))
+        for vi, vj, d in zip(ix, jx, shape, strict=True)
+    ]
+    order = _lex_lt(z3, ctx, ix, jx)
+    ti = _addr_expr(offset_t, strides_t, ix, env)
+    rj = _addr_expr(offset_r, strides_r, jx, env)
+    has_sym = any(isinstance(v, PolyForm) for v in (*shape, offset_t, offset_r))
+
+    raw_solver = _new_solver(z3, ctx, rlimit)
+    raw_solver.add(env.nonneg())
+    raw_solver.add(stated_exprs)
+    raw_solver.add(box)
+    raw_solver.add(order)
+    raw_solver.add(ti == rj)
+    raw_verdict = _check(raw_solver, z3)
+    if raw_verdict == "sat":
+        if not has_sym:
+            return False if all_dropped_nonempty else None
+        if all_dropped_nonempty and _in_place_witness_universal(
+            shape, strides_t, offset_t, strides_r, offset_r, stated, lows, "raw", rlimit
+        ):
+            return False
+
+    waw_verdict: TriResult = "unsat"
+    if check_waw:
+        tj = _addr_expr(offset_t, strides_t, jx, env)
+        ri = _addr_expr(offset_r, strides_r, ix, env)
+        waw_solver = _new_solver(z3, ctx, rlimit)
+        waw_solver.add(env.nonneg())
+        waw_solver.add(stated_exprs)
+        waw_solver.add(box)
+        waw_solver.add(order)
+        waw_solver.add(ti == tj, ri != rj)
+        waw_verdict = _check(waw_solver, z3)
+        if waw_verdict == "sat":
+            if not has_sym:
+                return False if all_dropped_nonempty else None
+            if all_dropped_nonempty and _in_place_witness_universal(
+                shape, strides_t, offset_t, strides_r, offset_r, stated, lows, "waw", rlimit
+            ):
+                return False
+
+    if raw_verdict == "unsat" and waw_verdict == "unsat":
+        return True
+    return None

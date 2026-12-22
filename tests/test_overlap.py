@@ -199,8 +199,51 @@ def test_more_than_one_axis() -> None:
     assert L.overlap(L.transpose(b).unwrap(), b, facts=f) == Known(True)
     # A reversed view starts at the other end.
     assert L.overlap(view(b, slice(None, None, -1), f), b, facts=f) == Known(True)
-    # Every other row: the two proofs miss it.
-    assert isinstance(L.overlap(view(b, slice(None, None, 2), f), view(b, slice(1, None, 2), f), facts=f), Unknown)
+    # Every other row: decoupled by modular block decomposition along row stride m.
+    assert L.overlap(view(b, slice(None, None, 2), f), view(b, slice(1, None, 2), f), facts=f) == Known(False)
+    # Column blocks and every other column.
+    col_l = view(b, (slice(None), slice(None, 2)), f)
+    col_r = view(b, (slice(None), slice(2, None)), f)
+    assert L.overlap(col_l, col_r, facts=f) == Known(False)
+    col_evens = view(b, (slice(None), slice(None, None, 2)), f)
+    col_odds = view(b, (slice(None), slice(1, None, 2)), f)
+    assert L.overlap(col_evens, col_odds, facts=f) == Known(False)
+    # Small-rank integer strides: disjoint and non-first witness.
+    assert L.overlap(L.Layout((3, 2), (6, 2), 0), L.Layout((3, 2), (6, 3), 1)) == Known(False)
+    assert L.overlap(
+        L.Layout(("n", "m"), (10, 2), 0),
+        L.Layout(("n", "m"), (10, 3), 1),
+        facts=sr.Facts().at_least("n", 1).at_least("m", 3),
+    ) == Known(True)
+    assert L.overlap(
+        L.Layout(("n", "m"), (4, 6), 0),
+        L.Layout(("n", "m"), (5, 7), 3),
+        facts=sr.Facts().at_least("n", 2).at_least("m", 2),
+    ) == Known(True)
+
+
+def test_diophantine_1d_and_symbolic_reproducers() -> None:
+    # Concrete disjoint coprime views (#266).
+    assert L.overlap(L.Layout((2,), (2,), 0), L.Layout((2,), (3,), 1)) == Known(False)
+    # Symbolic non-first collision (#266).
+    f3 = sr.Facts().at_least("n", 3)
+    assert L.overlap(L.Layout(("n",), (2,), 0), L.Layout(("n",), (3,), 1), facts=f3) == Known(True)
+    # Boundary keeps Unknown with witness reason.
+    f2 = sr.Facts().at_least("n", 2)
+    assert L.overlap(L.Layout(("n",), (2,), 0), L.Layout(("n",), (3,), 1), facts=f2) == Unknown(
+        "the layouts are not proven apart; the element at offset 4 is in both if n is at least 3", Known(True)
+    )
+    # Non-first and parity-switching symbolic collisions.
+    u = L.c_order(("n",))
+    f4 = sr.Facts().at_least("n", 4)
+    assert L.overlap(view(u, slice(1, None, 2), f4), view(u, slice(None, None, 3), f4), facts=f4) == Known(True)
+    assert L.overlap(view(u, slice(None, None, -2), f3), view(u, slice(None, None, 3), f3), facts=f3) == Known(True)
+    # Vacuous shape safety: inconsistent shape formula never forges Known(True).
+    assert isinstance(L.overlap(L.Layout(("n - 5",), (2,), 0), L.Layout(("n",), (3,), 1)), (Known, Unknown))
+    assert (
+        L.overlap(L.Layout(("n - 5",), (2,), 0), L.Layout(("n",), (3,), 1), facts=sr.Facts().at_most("n", 5))
+        == Known(False)
+    )
 
 
 def test_an_empty_view_shares_nothing() -> None:
@@ -214,3 +257,30 @@ def test_single_elements() -> None:
     assert L.overlap(view(u, 2, None), view(u, 2, None)) == Known(True)
     assert L.overlap(view(u, 2, None), view(u, 3, None)) == Known(False)
     assert L.overlap(view(u, -1, None), view(u, slice(None, None, -1), None)) == Known(True)
+
+
+def _strided_overlap_pair(rank: int) -> st.SearchStrategy[tuple[L.Layout, L.Layout]]:
+    from .test_in_place import placed, strided
+
+    return st.tuples(strided(rank), strided(rank)).map(lambda pair: (placed(*pair[0]), placed(*pair[1])))
+
+
+@RUNS
+@given(st.integers(1, 3).flatmap(_strided_overlap_pair))
+def test_overlap_of_strided_layouts(pair: tuple[L.Layout, L.Layout]) -> None:
+    from .test_in_place import made
+
+    a, b = pair
+    answer = L.overlap(a, b)
+    if isinstance(answer, Unknown):
+        assert answer.likely == Known(True), answer
+        return
+    assert isinstance(answer, Known), answer
+    reach = [
+        int(lay.offset) + sum((int(d) - 1) * int(s) for d, s in zip(lay.shape, lay.strides, strict=True) if s > 0)
+        for lay in (a, b)
+    ]
+    owner = np.arange(max(reach, default=0) + 1, dtype=np.int64)
+    ra, rb = made(owner, a), made(owner, b)
+    real = bool(np.shares_memory(ra, rb))
+    assert real == answer.value, f"{L.text(a)} vs {L.text(b)}: {answer}, numpy says {real}"
