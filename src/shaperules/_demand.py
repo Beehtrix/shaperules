@@ -42,8 +42,8 @@ from .dims import (
 from .facts import Facts
 from .outcome import Refused
 
-ArgLoc: TypeAlias = int | tuple[int, int]
-"""Location of an operand `Ref` in `Step.args`: position `i`, or `(i, j)` inside a sequence."""
+ArgLoc: TypeAlias = int | tuple[int, int] | str
+"""Location of an operand `Ref` in a step: position `i`, `(i, j)` inside a sequence, or keyword name."""
 
 EdgeDemand: TypeAlias = tuple[ArgLoc, Ref, "ShapeDemand"]
 """A backward demand attached to one operand edge of a step."""
@@ -493,7 +493,7 @@ def demand_proven(demand: ShapeDemand, shape: Shape, facts: Facts | None = None)
 
 
 def _operand_refs(step: Step) -> list[tuple[ArgLoc, Ref]]:
-    """Collect every shape-operand `(arg_location, Ref)` in `step.args`."""
+    """Collect every shape-operand `(location, Ref)` in `step`, including keyword endpoints."""
     out: list[tuple[ArgLoc, Ref]] = []
     start = 1 if step.rule == "reduce_shape" else 0
     for i in range(start, len(step.args)):
@@ -506,6 +506,13 @@ def _operand_refs(step: Step) -> list[tuple[ArgLoc, Ref]]:
             for j, item in enumerate(arg):
                 if isinstance(item, Ref):
                     out.append(((i, j), item))
+    for key, value in step.kwargs.items():
+        if isinstance(value, Ref):
+            out.append((key, value))
+        elif isinstance(value, (list, tuple)):
+            for item in value:
+                if isinstance(item, Ref):
+                    out.append((key, item))
     return out
 
 
@@ -702,7 +709,7 @@ def backward_demands(
         raw_operands = step.args[0] if rule == "broadcast_arrays" else step.args
         all_shapes = [_shape_at(arg, known_shapes) for arg in raw_operands]
         for _idx, (loc, ref) in enumerate(refs):
-            pos = loc[1] if isinstance(loc, tuple) else loc
+            pos = loc[1] if isinstance(loc, tuple) else (None if isinstance(loc, str) else loc)
             sib_shapes = [s for j, s in enumerate(all_shapes) if j != pos and s is not None]
             if any(j != pos and s is None for j, s in enumerate(all_shapes)):
                 # An unknown sibling could take any shape: invert without siblings.
@@ -1130,6 +1137,9 @@ def _squeeze_backward(
     norm = normalize_axes(axis, rank)
     if isinstance(norm, Refused) or len(norm) != dropped:
         return [(loc, ref, BOT_DEMAND)]
+    if rank == 1 and dropped == 1 and isinstance(axis, int) and not isinstance(axis, bool) and axis in (0, -1):
+        # `squeeze` accepts a scalar for a single 0/-1 axis as well as a rank-one `(1,)`.
+        return [(loc, ref, ShapeDemand(PatternKind.TOP, (), out_demand.numel, out_demand.min_rank))]
     drop_set = set(norm)
     in_slots: list[SlotDemand] = []
     oi = 0
@@ -1199,7 +1209,7 @@ def _join_backward(
     # concatenate
     out_edges: list[EdgeDemand] = []
     for loc, ref in refs:
-        pos = loc[1] if isinstance(loc, tuple) else loc
+        pos = loc[1] if isinstance(loc, tuple) else (None if isinstance(loc, str) else loc)
         in_slots = list(out_demand.slots)
         sib_dims: list[Dim] = []
         all_sibs_known = True
@@ -1235,7 +1245,7 @@ def _join_sibling_demands(
     """Propagate off-axis sibling demands for a join when `out_demand` is `TOP`."""
     out_edges: list[EdgeDemand] = []
     for loc, ref in refs:
-        pos = loc[1] if isinstance(loc, tuple) else loc
+        pos = loc[1] if isinstance(loc, tuple) else (None if isinstance(loc, str) else loc)
         sib = next((s for j, s in enumerate(all_shapes) if j != pos and s is not None and run_at(s) is None), None)
         if sib is None:
             out_edges.append((loc, ref, TOP_DEMAND))

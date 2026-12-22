@@ -471,6 +471,45 @@ def test_rebased_step_edit_references_use_original_chain() -> None:
     assert rebased == Step("transpose", Ref(0), (1, 0))
 
 
+def test_squeeze_scalar_preimage_is_preserved() -> None:
+    for axis in (0, -1):
+        chain = Chain(
+            {"x": (2, 3)},
+            [
+                Step("reduce", Ref("x"), axis=9),
+                Step("squeeze", Ref(0), axis=axis),
+            ],
+        )
+        found = sr.repair_graph(chain, expect=())
+        assert found, axis
+        assert any(
+            isinstance(repair.edits[0], StepEdit)
+            and repair.edits[0].after == Step("reduce", Ref("x"), axis=None)
+            for repair in found
+        ), axis
+
+
+def test_diff_keyword_endpoint_participates_in_self_interference() -> None:
+    chain = Chain(
+        {"x": (0, 3)},
+        [
+            Step("transpose", Ref("x"), (0, 1)),
+            Step("reduce", Ref(0), axis=1),
+            Step("repeat", Ref(1), 2, axis=0),
+            Step("reduce", Ref(0), axis=0),
+            Step("diff", Ref(2), axis=0, prepend=Ref(3)),
+        ],
+    )
+    found = sr.repair_graph(chain, expect=(5,))
+    assert found
+    assert any(
+        isinstance(repair.edits[0], StepEdit)
+        and repair.edits[0].step == 0
+        and repair.edits[0].after == Step("transpose", Ref("x"), (1, 0))
+        for repair in found
+    )
+
+
 def test_validation_errors() -> None:
     chain = Chain({"x": (2, 3)}, [Step("transpose", Ref("x"))])
     with pytest.raises(ValueError):

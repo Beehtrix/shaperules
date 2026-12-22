@@ -716,14 +716,31 @@ def _shift_value(value: Any, threshold: int, delta: int) -> Any:
 def _replace_operand(step: Step, loc: ArgLoc, new_ref: Ref) -> Step:
     """Return a copy of `step` replacing the operand at `loc` with `new_ref`."""
     args = list(step.args)
-    if isinstance(loc, tuple):
+    kwargs = dict(step.kwargs)
+    if isinstance(loc, str):
+        value = kwargs[loc]
+        if isinstance(value, (list, tuple)):
+            replaced = False
+            seq = []
+            for item in value:
+                if item == new_ref:
+                    seq.append(new_ref)
+                elif isinstance(item, Ref) and not replaced:
+                    seq.append(new_ref)
+                    replaced = True
+                else:
+                    seq.append(item)
+            kwargs[loc] = tuple(seq) if isinstance(value, tuple) else seq
+        else:
+            kwargs[loc] = new_ref
+    elif isinstance(loc, tuple):
         i, j = loc
         seq = list(args[i])
         seq[j] = new_ref
         args[i] = tuple(seq) if isinstance(args[i], tuple) else seq
     else:
         args[loc] = new_ref
-    return Step(step.rule, *args, **dict(step.kwargs))
+    return Step(step.rule, *args, **kwargs)
 
 
 def _first_edit_step(edits: Sequence[Edit]) -> int:
