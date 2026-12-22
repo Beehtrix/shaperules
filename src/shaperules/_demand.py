@@ -674,7 +674,6 @@ def backward_demands(
     # 1. Group actions (axis permutations).
     if rule in ("transpose", "swapaxes", "moveaxis"):
         loc, ref = refs[0]
-        src_shape = known_shapes.get(ref.to)
         if out_demand.kind is PatternKind.FIXED:
             rank = len(out_demand.slots)
             perm = _step_permutation(step, rank)
@@ -683,8 +682,6 @@ def backward_demands(
                 in_slots = tuple(out_demand.slots[inv[i]] for i in range(rank))
                 return [(loc, ref, fixed_demand(in_slots, numel=out_demand.numel, facts=facts))]
             return [(loc, ref, fixed_demand([TOP_SLOT] * rank, numel=_exact_volume(out_demand), facts=facts))]
-        if src_shape is not None and run_at(src_shape) is None:
-            return [(loc, ref, ShapeDemand(PatternKind.TOP, (), out_demand.numel, len(src_shape)))]
         return [(loc, ref, ShapeDemand(PatternKind.TOP, (), out_demand.numel, out_demand.min_rank))]
 
     # 2. Broadcast monoid.
@@ -707,7 +704,10 @@ def backward_demands(
         for _idx, (loc, ref) in enumerate(refs):
             pos = loc[1] if isinstance(loc, tuple) else loc
             sib_shapes = [s for j, s in enumerate(all_shapes) if j != pos and s is not None]
-            if len(sib_shapes) == 1:
+            if any(j != pos and s is None for j, s in enumerate(all_shapes)):
+                # An unknown sibling could take any shape: invert without siblings.
+                demand = _broadcast_invert(out_demand, None, facts)
+            elif len(sib_shapes) == 1:
                 demand = _broadcast_invert(out_demand, sib_shapes[0], facts)
             elif sib_shapes and all(run_at(s) is None for s in sib_shapes):
                 merged_sib = _combine_sibling_broadcast(sib_shapes, facts)
@@ -760,9 +760,13 @@ def backward_demands(
     if rule == "repeat":
         return _repeat_backward(step, out_demand, known_shapes, facts)
 
-    # 7. Shape-preserving (and unmodeled ops).
+    # 7. Shape-preserving, except axis=None flattens like ravel.
     if rule in ("cumulative", "partition", "argpartition"):
-        return [(refs[0][0], refs[0][1], out_demand)]
+        loc, ref = refs[0]
+        if _argument(step, "axis", None) is None:
+            vol = _exact_volume(out_demand)
+            return [(loc, ref, numel_demand(vol, facts=facts) if vol is not None else TOP_DEMAND)]
+        return [(loc, ref, out_demand)]
     return [(loc, ref, TOP_DEMAND) for loc, ref in refs]
 
 
@@ -1036,50 +1040,57 @@ def _reduce_backward(
     if not refs:
         return []
     loc, ref = refs[0]
-    src_shape = known.get(ref.to)
+    if out_demand.kind is not PatternKind.FIXED:
+        return [(loc, ref, TOP_DEMAND)]
     axis = _argument(step, "axis")
     keepdims = bool(_argument(step, "keepdims", False))
     needs_el = _reduction_needs_elements(step)
     drop_slot = at_least_slot(1) if needs_el else TOP_SLOT
+    out_slots = out_demand.slots
 
-    if out_demand.kind is PatternKind.FIXED and src_shape is not None and run_at(src_shape) is None:
-        rank = len(src_shape)
+    if keepdims:
+        rank = len(out_slots)
         if axis is None:
-            if keepdims:
-                if len(out_demand.slots) != rank or any(not slot_accepts(s, 1, facts) for s in out_demand.slots):
-                    return [(loc, ref, BOT_DEMAND)]
-            elif len(out_demand.slots) != 0:
+            if any(not slot_accepts(s, 1, facts) for s in out_slots):
                 return [(loc, ref, BOT_DEMAND)]
             return [(loc, ref, fixed_demand([drop_slot] * rank, facts=facts))]
         norm = normalize_axes(axis, rank)
         if isinstance(norm, Refused):
-            return [(loc, ref, TOP_DEMAND)]
-        drop_set = set(norm)
-        if keepdims:
-            if len(out_demand.slots) != rank:
-                return [(loc, ref, BOT_DEMAND)]
-            in_slots: list[SlotDemand] = []
-            for i in range(rank):
-                if i in drop_set:
-                    if not slot_accepts(out_demand.slots[i], 1, facts):
-                        return [(loc, ref, BOT_DEMAND)]
-                    in_slots.append(drop_slot)
-                else:
-                    in_slots.append(out_demand.slots[i])
-            return [(loc, ref, fixed_demand(in_slots, facts=facts))]
-        expected_out = rank - len(drop_set)
-        if len(out_demand.slots) != expected_out:
             return [(loc, ref, BOT_DEMAND)]
-        in_slots = []
-        oi = 0
+        drop_set = set(norm)
+        in_slots: list[SlotDemand] = []
         for i in range(rank):
             if i in drop_set:
+                if not slot_accepts(out_slots[i], 1, facts):
+                    return [(loc, ref, BOT_DEMAND)]
                 in_slots.append(drop_slot)
             else:
-                in_slots.append(out_demand.slots[oi])
-                oi += 1
+                in_slots.append(out_slots[i])
         return [(loc, ref, fixed_demand(in_slots, facts=facts))]
-    return [(loc, ref, TOP_DEMAND)]
+
+    if axis is None:
+        if len(out_slots) != 0:
+            return [(loc, ref, BOT_DEMAND)]
+        return [(loc, ref, TOP_DEMAND)]
+    dropped = 1 if isinstance(axis, int) else (
+        len(axis) if isinstance(axis, Sequence) and not isinstance(axis, (str, bytes)) else None
+    )
+    if dropped is None:
+        return [(loc, ref, TOP_DEMAND)]
+    rank = len(out_slots) + dropped
+    norm = normalize_axes(axis, rank)
+    if isinstance(norm, Refused) or len(norm) != dropped:
+        return [(loc, ref, BOT_DEMAND)]
+    drop_set = set(norm)
+    in_slots = []
+    oi = 0
+    for i in range(rank):
+        if i in drop_set:
+            in_slots.append(drop_slot)
+        else:
+            in_slots.append(out_slots[oi])
+            oi += 1
+    return [(loc, ref, fixed_demand(in_slots, facts=facts))]
 
 
 def _reduction_needs_elements(step: Step) -> bool:
@@ -1102,24 +1113,27 @@ def _squeeze_backward(
     """Sound backward demand for `squeeze(x, axis)`."""
     refs = _operand_refs(step)
     loc, ref = refs[0]
-    src_shape = known.get(ref.to)
     axis = _argument(step, "axis")
-    if axis is None or out_demand.kind is not PatternKind.FIXED or src_shape is None or run_at(src_shape) is not None:
+    if axis is None or out_demand.kind is not PatternKind.FIXED:
         return [(loc, ref, TOP_DEMAND)]
-    rank = len(src_shape)
+    dropped = 1 if isinstance(axis, int) else (
+        len(axis) if isinstance(axis, Sequence) and not isinstance(axis, (str, bytes)) else None
+    )
+    if dropped is None:
+        return [(loc, ref, TOP_DEMAND)]
+    out_slots = out_demand.slots
+    rank = len(out_slots) + dropped
     norm = normalize_axes(axis, rank)
-    if isinstance(norm, Refused):
-        return [(loc, ref, TOP_DEMAND)]
-    drop_set = set(norm)
-    if len(out_demand.slots) != rank - len(drop_set):
+    if isinstance(norm, Refused) or len(norm) != dropped:
         return [(loc, ref, BOT_DEMAND)]
+    drop_set = set(norm)
     in_slots: list[SlotDemand] = []
     oi = 0
     for i in range(rank):
         if i in drop_set:
             in_slots.append(exact_slot(1, facts))
         else:
-            in_slots.append(out_demand.slots[oi])
+            in_slots.append(out_slots[oi])
             oi += 1
     return [(loc, ref, fixed_demand(in_slots, numel=out_demand.numel, facts=facts))]
 
@@ -1242,7 +1256,7 @@ def _diff_backward(
     known: Mapping[str | int, Shape],
     facts: Facts | None,
 ) -> list[EdgeDemand]:
-    """Sound backward demand for `diff(x, n, axis)`."""
+    """Sound backward demand for `diff(x, n, axis, prepend, append)`."""
     loc, ref = _operand_refs(step)[0]
     n = _argument(step, "n", 1)
     axis = _argument(step, "axis", -1)
@@ -1252,13 +1266,30 @@ def _diff_backward(
     norm = _normalize_axis(axis, rank)
     if isinstance(norm, Refused):
         return [(loc, ref, TOP_DEMAND)]
+
+    def end_len(name: str) -> Dim | None:
+        value = _argument(step, name)
+        if value is None:
+            return 0
+        shape = _shape_at(value, known)
+        if shape is None or run_at(shape) is not None:
+            return None
+        if len(shape) == 0:
+            return 1
+        if len(shape) != rank:
+            return None
+        return cast(Dim, shape[norm])
+
+    pre = end_len("prepend")
+    app = end_len("append")
     slots = list(out_demand.slots)
     slot = slots[norm]
     if slot.kind is SlotKind.EXACT and slot.dim is not None:
-        if equal(slot.dim, 0, facts):
+        if equal(slot.dim, 0, facts) or pre is None or app is None:
             slots[norm] = TOP_SLOT
         else:
-            slots[norm] = exact_slot(add(slot.dim, n), facts)
+            wanted = sub(add(slot.dim, n), add(pre, app))
+            slots[norm] = exact_slot(wanted, facts)
     else:
         slots[norm] = TOP_SLOT
     return [(loc, ref, fixed_demand(slots, facts=facts))]
@@ -1490,6 +1521,8 @@ def _bipartite_perms(
         if not allowed:
             return []
         compat.append(allowed)
+    if not _has_perfect_matching(compat, rank):
+        return []
     results: list[tuple[int, ...]] = []
     assignment = [-1] * rank
     used = [False] * rank
@@ -1506,6 +1539,27 @@ def _bipartite_perms(
     ]
     _mrv_match(0, order, compat, used, assignment, results, limit)
     return results
+
+
+def _has_perfect_matching(compat: Sequence[Sequence[int]], size: int) -> bool:
+    """Return True when the compatibility graph has a perfect matching (Kuhn's algorithm)."""
+    match = [-1] * size
+
+    def augment(pos: int, seen: list[bool]) -> bool:
+        for src in compat[pos]:
+            if seen[src]:
+                continue
+            seen[src] = True
+            other = match[src]
+            if other == -1 or augment(other, seen):
+                match[src] = pos
+                return True
+        return False
+
+    for pos in range(size):
+        if not augment(pos, [False] * size):
+            return False
+    return True
 
 
 def _mrv_match(
@@ -1538,6 +1592,8 @@ def _mrv_match(
 
 def _local_perm_neighbors(step: Step, rank: int, limit: int) -> list[tuple[int, ...]]:
     """Return identity, reverse, swaps, and single moves around a step's written axes."""
+    if rank <= 0:
+        return [()]
     written = _argument(step, "axes")
     if isinstance(written, Sequence) and not isinstance(written, (str, bytes)):
         try:

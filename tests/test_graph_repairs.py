@@ -294,6 +294,116 @@ def test_valid_graph_returns_empty_edit_and_dialects_work() -> None:
         assert res and res[0].result == sr.shape("B", "T", "K"), name
 
 
+def test_upstream_reshape_rank_change_keeps_reduce_backward_demand() -> None:
+    chain = Chain(
+        {"x": (2, 3, 4)},
+        [Step("reshape", Ref("x"), (2, 12)), Step("reduce", Ref(0), axis=-1)],
+    )
+    found = sr.repair_graph(chain, expect=(2, 3))
+    assert found
+    assert any(
+        isinstance(r.edits[0], StepEdit)
+        and r.edits[0].step == 0
+        and r.edits[0].after == Step("reshape", Ref("x"), (2, 3, 4))
+        for r in found
+    )
+    _hold_repair(chain, found[0])
+
+
+def test_axis_none_flattening_ops_keep_volume_demand() -> None:
+    expected = sr.shape("A*B")
+    for rule, extra in (("cumulative", ()), ("partition", (0,)), ("argpartition", (0,))):
+        chain = Chain(
+            {"x": ("A", "B", "C")},
+            [Step("reduce", Ref("x"), axis=0), Step(rule, Ref(0), *extra, axis=None)],
+        )
+        found = sr.repair_graph(chain, expect=expected)
+        assert found, rule
+        assert found[0].result == expected, rule
+        assert isinstance(found[0].edits[0], StepEdit) and found[0].edits[0].step == 0, rule
+
+
+def test_diff_prepend_subtracts_end_length_in_backward_demand() -> None:
+    chain = Chain(
+        {"x": (4, 7), "p": (1,)},
+        [Step("reduce", Ref("x"), axis=0), Step("diff", Ref(0), 1, 0, prepend=Ref("p"))],
+    )
+    found = sr.repair_graph(chain, expect=(4,))
+    assert found
+    assert found[0].result == (4,)
+    assert "axis 0 -> 1" in str(found[0])
+
+
+def test_unknown_broadcast_sibling_uses_general_inverse() -> None:
+    inputs = {"x": (1, "D"), "L": (7, "D"), "y": (5, 7)}
+    bad = Step("swapaxes", Ref("x"), 0, 0)
+    late = Chain(
+        inputs,
+        [
+            bad,
+            Step("matmul", Ref("L"), Ref(0)),
+            Step("transpose", Ref("y")),
+            Step("where", (1, 1), Ref(1), Ref(2)),
+        ],
+    )
+    early = Chain(
+        inputs,
+        [
+            Step("transpose", Ref("y")),
+            bad,
+            Step("matmul", Ref("L"), Ref(1)),
+            Step("where", (1, 1), Ref(2), Ref(0)),
+        ],
+    )
+    found_late = sr.repair_graph(late, expect=(7, 5))
+    found_early = sr.repair_graph(early, expect=(7, 5))
+    assert found_late and len(found_late) == len(found_early)
+
+
+def test_expect_any_run_matches_axes_of_any_length() -> None:
+    chain = Chain({"x": ("B", "T", "D")}, [Step("transpose", Ref("x"), (0, 1, 2))])
+    found = sr.repair_graph(chain, expect=(sr.ANY_RUN, "D"))
+    assert found
+    assert found[0].edits == ()
+    assert found[0].result == sr.shape("B", "T", "D")
+
+
+def test_transpose_of_zero_d_operand_does_not_raise() -> None:
+    chain = Chain({"x": ("A",)}, [Step("reduce", Ref("x")), Step("transpose", Ref(0), (0,))])
+    assert sr.repair_graph(chain, expect=("A",)) == ()
+
+
+def test_permutation_search_without_perfect_matching_is_bounded() -> None:
+    n = 12
+    chain = Chain(
+        {"x": (2,) * (n - 1) + (3,)},
+        [Step("transpose", Ref("x"), tuple(range(n - 1)) + (0,))],
+    )
+    assert sr.repair_graph(chain, expect=(2,) * n) == ()
+
+
+def test_multi_edit_edits_use_user_chain_and_drop_non_minimal() -> None:
+    chain = Chain(
+        {"x": ("B", "T", "D"), "w": ("D", "D")},
+        [
+            Step("matmul", Ref("x"), Ref("w")),
+            Step("reduce", Ref("x"), axis=1, keepdims=True),
+        ],
+    )
+    found = sr.repair_graph(chain, expect=("B", "D"), max_edits=3)
+    assert found
+    assert str(found[0]) == "node 1 (reduce): keepdims True -> False"
+    assert len(found) == 1
+    for repair in found:
+        for edit in repair.edits:
+            if isinstance(edit, StepEdit):
+                assert 0 <= edit.step < len(chain.steps)
+                assert edit.before == chain.steps[edit.step]
+            else:
+                assert 0 <= edit.consumer < len(chain.steps)
+    _hold_repair(chain, found[0])
+
+
 def test_validation_errors() -> None:
     chain = Chain({"x": (2, 3)}, [Step("transpose", Ref("x"))])
     with pytest.raises(ValueError):

@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
+import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
@@ -20,6 +21,7 @@ from shaperules._demand import (
     backward_demands,
     bcast_slot,
     demand_accepts,
+    demand_from_shape,
     exact_slot,
     fixed_demand,
     meet_demand,
@@ -209,3 +211,86 @@ def test_broadcast_to_demand_with_any() -> None:
     edges = backward_demands(step, TOP_DEMAND, env)
     assert len(edges) == 1
     assert demand_accepts(edges[0][2], (1, 3))
+
+_BACKWARD_RULES = (
+    "reduce", "squeeze", "expand_dims", "diff", "pad", "tile", "repeat", "reshape",
+    "ravel", "cumulative", "partition", "argpartition", "transpose", "swapaxes",
+    "moveaxis", "broadcast", "broadcast_to", "where", "matmul", "outer", "concatenate",
+)
+
+
+@settings(max_examples=25, deadline=None)
+@given(_CONC_SHAPES, _CONC_SHAPES, _CONC_SHAPES, st.data())
+@pytest.mark.parametrize("rule", _BACKWARD_RULES)
+def test_backward_demand_accepts_right_shape_when_known_shape_is_wrong(
+    rule: str,
+    a: tuple[int, ...],
+    b: tuple[int, ...],
+    wrong: tuple[int, ...],
+    data: st.DataObject,
+) -> None:
+    """A wrong forward shape at a node must not prune the backward demand for the right shape."""
+    rank = len(a)
+    axis = data.draw(st.integers(min_value=0, max_value=rank - 1))
+    keepdims = data.draw(st.booleans())
+    env: dict[str | int, sr.Shape] = {"x": a, "y": b, "p": (1,) * rank}
+    known: dict[str | int, sr.Shape] = {"x": wrong, "y": b, "p": (1,) * rank}
+    if rule == "reduce":
+        step = Step("reduce", Ref("x"), axis=axis, keepdims=keepdims)
+    elif rule == "squeeze":
+        ones = [i for i in range(rank) if a[i] == 1]
+        if not ones:
+            return
+        step = Step("squeeze", Ref("x"), axis=data.draw(st.sampled_from(ones)))
+    elif rule == "expand_dims":
+        step = Step("expand_dims", Ref("x"), axis=data.draw(st.integers(min_value=0, max_value=rank)))
+    elif rule == "diff":
+        step = Step("diff", Ref("x"), 1, axis=axis, prepend=Ref("p"))
+    elif rule == "pad":
+        step = Step("pad", Ref("x"), 1)
+    elif rule == "tile":
+        step = Step("tile", Ref("x"), 2)
+    elif rule == "repeat":
+        step = Step("repeat", Ref("x"), 2, axis=axis)
+    elif rule == "reshape":
+        step = Step("reshape", Ref("x"), (-1,))
+    elif rule == "ravel":
+        step = Step("ravel", Ref("x"))
+    elif rule in ("cumulative", "partition", "argpartition"):
+        flatten = data.draw(st.booleans())
+        extra = () if rule == "cumulative" else (0,)
+        step = Step(rule, Ref("x"), *extra, axis=None if flatten else axis)
+    elif rule == "transpose":
+        step = Step("transpose", Ref("x"), tuple(range(rank)))
+    elif rule in ("swapaxes", "moveaxis"):
+        if rank < 2:
+            return
+        other = data.draw(st.integers(min_value=0, max_value=rank - 1))
+        step = Step(rule, Ref("x"), axis, other)
+    elif rule == "broadcast":
+        step = Step("broadcast", Ref("x"), Ref("y"))
+    elif rule == "broadcast_to":
+        step = Step("broadcast_to", Ref("x"), a)
+    elif rule == "where":
+        step = Step("where", Ref("y"), Ref("x"), Ref("y"))
+    elif rule == "matmul":
+        step = Step("matmul", Ref("x"), Ref("y"))
+    elif rule == "outer":
+        step = Step("outer", Ref("x"), Ref("y"))
+    else:
+        step = Step("concatenate", [Ref("x"), Ref("y")], axis=data.draw(st.integers(min_value=0, max_value=rank)))
+
+    from shaperules.chains import _resolve
+
+    rule_fn = _SHAPE_RULES[step.rule]
+    args = tuple(_resolve(arg, env) for arg in step.args)
+    kwargs = {key: _resolve(val, env) for key, val in step.kwargs.items()}
+    outcome = rule_fn(*args, **kwargs)
+    if not isinstance(outcome, Known):
+        return
+    demand = demand_from_shape(outcome.value)
+    edges = backward_demands(step, demand, known)
+    for _, ref, in_demand in edges:
+        if ref.to == "x":
+            assert demand_accepts(in_demand, a), f"{rule}: wrong known shape pruned {a}"
+

@@ -41,7 +41,7 @@ from ._gate import gated
 from .adapters import Adapter, _synthesize_adapter_bound
 from .cases import FALSE, TRUE, Condition
 from .chains import _SHAPE_RULES, Chain, Ref, Step, _requires_bound, _resolve, requires
-from .dims import AnyDim, Run, Shape, ShapeLike, as_shape, equal, fmt_shape, names, run_at, run_names
+from .dims import AnyDim, Dim, Run, Shape, ShapeLike, as_shape, equal, fmt_shape, names, run_at, run_names
 from .facts import Facts
 from .outcome import Known, Outcome, Unknown
 
@@ -63,8 +63,12 @@ RepairOrder: TypeAlias = tuple[int, int, int, bool, int, int, bool, int, str]
 ShapeList: TypeAlias = tuple[Shape, ...]
 """Proven output shape of every step in topological order."""
 
-SearchItem: TypeAlias = tuple[int, int, Chain, tuple[Edit, ...]]
-"""Priority-queue item `(cost, serial, chain, edits)` for multi-edit search."""
+SearchItem: TypeAlias = tuple[int, int, Chain, tuple[Edit, ...], tuple[int | None, ...]]
+"""Priority-queue item `(cost, serial, chain, edits, mapping)` for multi-edit search.
+
+`mapping` maps each current step index to its index in the user's chain, or
+None for an adapter step inserted by an earlier `EdgeEdit`.
+"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -348,7 +352,8 @@ def _search_multi_edit(
     expect_ones: int,
 ) -> tuple[GraphRepair, ...]:
     """Bounded best-first search for repairs of up to `max_edits` edits."""
-    heap: list[SearchItem] = [(0, 0, chain, ())]
+    start_mapping: tuple[int | None, ...] = tuple(range(len(chain.steps)))
+    heap: list[SearchItem] = [(0, 0, chain, (), start_mapping)]
     serial = 1
     visited_states: set[str] = {_chain_key(chain)}
     found: list[tuple[RepairOrder, GraphRepair]] = []
@@ -356,7 +361,7 @@ def _search_multi_edit(
     expanded = 0
 
     while heap and expanded < _MAX_STATES:
-        cost, _, current_chain, edits = heapq.heappop(heap)
+        cost, _, current_chain, edits, mapping = heapq.heappop(heap)
         expanded += 1
 
         if edits:
@@ -383,7 +388,8 @@ def _search_multi_edit(
         # Track edited indices so we avoid repeating identical edits.
         edited_nodes = {e.step for e in edits if isinstance(e, StepEdit)}
         for node_idx in range(limit_node + 1):
-            if node_idx in edited_nodes:
+            orig_idx = mapping[node_idx]
+            if orig_idx is None or orig_idx in edited_nodes:
                 continue
             step = current_chain.steps[node_idx]
             if _has_self_interference(current_chain, node_idx, cur_reach):
@@ -408,8 +414,8 @@ def _search_multi_edit(
                 if nxt_key in visited_states:
                     continue
                 visited_states.add(nxt_key)
-                nxt_edits = (*edits, StepEdit(node_idx, step, candidate))
-                heapq.heappush(heap, (cost + 1, serial, nxt_chain, nxt_edits))
+                nxt_edits = (*edits, StepEdit(orig_idx, chain.steps[orig_idx], candidate))
+                heapq.heappush(heap, (cost + 1, serial, nxt_chain, nxt_edits, mapping))
                 serial += 1
 
             if allow_insert:
@@ -417,6 +423,13 @@ def _search_multi_edit(
                     src_shape = cur_known.get(ref.to)
                     if src_shape is None or run_at(src_shape) is not None:
                         continue
+                    if isinstance(ref.to, int):
+                        mapped = mapping[ref.to]
+                        if mapped is None:
+                            continue
+                        orig_ref = Ref(mapped)
+                    else:
+                        orig_ref = ref
                     ed = edge_d.get((node_idx, loc), TOP_DEMAND)
                     if ed.is_bot():
                         continue
@@ -435,12 +448,30 @@ def _search_multi_edit(
                             if nxt_key in visited_states:
                                 continue
                             visited_states.add(nxt_key)
-                            nxt_edits = (*edits, EdgeEdit(node_idx, loc, ref, adapter))
-                            heapq.heappush(heap, (cost + 1, serial, nxt_chain, nxt_edits))
+                            k = len(adapter.steps)
+                            nxt_mapping = mapping[:node_idx] + (None,) * k + mapping[node_idx:]
+                            nxt_edits = (*edits, EdgeEdit(orig_idx, loc, orig_ref, adapter))
+                            heapq.heappush(heap, (cost + 1, serial, nxt_chain, nxt_edits, nxt_mapping))
                             serial += 1
 
+    def edit_key(edit: Edit) -> tuple[object, ...]:
+        if isinstance(edit, StepEdit):
+            return (
+                "step", edit.step, edit.before.rule, repr(edit.before.args), repr(sorted(edit.before.kwargs.items())),
+                edit.after.rule, repr(edit.after.args), repr(sorted(edit.after.kwargs.items())),
+            )
+        return ("edge", edit.consumer, repr(edit.arg_index), repr(edit.source_ref.to), str(edit.adapter))
+
     found.sort(key=itemgetter(0))
-    return tuple(repair for _, repair in found[:max_candidates])
+    kept: list[tuple[RepairOrder, GraphRepair]] = []
+    kept_sets: list[frozenset[tuple[object, ...]]] = []
+    for order, repair in found:
+        edit_set = frozenset(edit_key(e) for e in repair.edits)
+        if any(smaller <= edit_set for smaller in kept_sets):
+            continue
+        kept.append((order, repair))
+        kept_sets.append(edit_set)
+    return tuple(repair for _, repair in kept[:max_candidates])
 
 
 def _input_map(inputs: Mapping[str, Shape]) -> dict[str | int, Shape]:
@@ -704,19 +735,37 @@ def _repair_order(
     return (n_edits, has_edge, edge_view_rank, not kept, lost, rank_change, extra_ones, first_step, str(repair))
 
 
+def _axis_matches(got: Dim | Run, want: Dim | Run, facts: Facts | None) -> bool:
+    """Return True when one axis matches, where `ANY` takes any size."""
+    if isinstance(want, Run):
+        return want.name is None or (isinstance(got, Run) and got == want)
+    if isinstance(got, Run):
+        return False
+    if isinstance(want, AnyDim) or isinstance(got, AnyDim):
+        return True
+    return equal(got, want, facts)
+
+
 def _matches(result: Shape, wanted: Shape, facts: Facts | None = None) -> bool:
-    """Return True when `result` matches `wanted`, allowing `ANY` and `ANY_RUN`."""
+    """Return True when `result` matches `wanted`, allowing `ANY` and runs (`ANY_RUN`)."""
+    at = run_at(wanted)
+    if at is not None:
+        wrun = wanted[at]
+        head, tail = wanted[:at], wanted[at + 1:]
+        if len(result) < len(head) + len(tail):
+            return False
+        if not all(_axis_matches(g, w, facts) for g, w in zip(result[:len(head)], head, strict=True)):
+            return False
+        if not all(_axis_matches(g, w, facts) for g, w in zip(result[len(result) - len(tail):], tail, strict=True)):
+            return False
+        if isinstance(wrun, Run) and wrun.name is not None:
+            have = run_at(result)
+            if have is not None and result[have] != wrun:
+                return False
+        return True
     if len(result) != len(wanted):
         return False
-    for got, want in zip(result, wanted, strict=True):
-        if isinstance(want, Run):
-            if not isinstance(got, Run) or (want.name is not None and got != want):
-                return False
-        elif isinstance(got, Run) or (
-            not isinstance(want, AnyDim) and (isinstance(got, AnyDim) or not equal(got, want, facts))
-        ):
-            return False
-    return True
+    return all(_axis_matches(got, want, facts) for got, want in zip(result, wanted, strict=True))
 
 
 def _ones(shape: Shape) -> int:
