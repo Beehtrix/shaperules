@@ -9,6 +9,7 @@ All notable changes to shaperules are recorded in this file. The format follows 
 - Z3-backed answers no longer depend on earlier calls, on the order facts were stated in, or on the machine's load ([#279](https://github.com/sofeikov/shaperules/issues/279)): each query gets a context of its own, equal `Facts` reach Z3 sorted, and the SMT core runs without the tactics that stop on a wall-clock timeout. `Facts().equal("b", "e*f + d").equal("u", "7*d + 5*e + 6*f + 1").equal("u", 26).equal("v", "3*a + 7*b + 3*c + 1").equal("v", 21)` raises `Contradiction` whatever was asked before it.
 - One hard query can no longer run for minutes ([#279](https://github.com/sofeikov/shaperules/issues/279)): Z3's exact real-algebra step, whose work `rlimit` does not count, is off, and further bounded passes and two exact checks in Python replace it. A few hard answers become `Unknown`, and more become decided. A chain of nine facts such as `y == a*b + c` takes 0.1 s, where it did not return in a minute.
 - A condition nested 300 levels deep is put to Z3 about 30 times instead of once a level, and an integer too long for Z3 (`dims.can_be("n*n", 10**4400)`) leaves the question undecided instead of raising `ValueError` ([#279](https://github.com/sofeikov/shaperules/issues/279)).
+- Require `z3-solver>=4.12.4` instead of `>=4.12` ([#291](https://github.com/sofeikov/shaperules/issues/291)): 4.12.1 and 4.12.2 import `pkg_resources`, so every Z3-backed answer raised `ModuleNotFoundError` in an environment without `setuptools`.
 
 ## 0.20.1 (2026-12-22)
 

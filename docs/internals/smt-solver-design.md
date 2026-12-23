@@ -232,7 +232,7 @@ On `broadcast(("n", "n"), (2, 3))` without facts, `n = 1` succeeds so `joint_uns
 
 Making `z3-solver` a required dependency touches these project files:
 
-- **`pyproject.toml` and `uv.lock`:** Set `dependencies = ["z3-solver>=4.12"]`, update project `description` (remove "no dependencies", state "without installing NumPy, PyTorch, JAX, or MLX"), and add `[[tool.mypy.overrides]]` with `module = ["z3", "z3.*"]` and `ignore_missing_imports = true`.
+- **`pyproject.toml` and `uv.lock`:** Set `dependencies = ["z3-solver>=4.12.4"]` (older 4.12 releases import `pkg_resources`, which a new environment does not have), update project `description` (remove "no dependencies", state "without installing NumPy, PyTorch, JAX, or MLX"), and add `[[tool.mypy.overrides]]` with `module = ["z3", "z3.*"]` and `ignore_missing_imports = true`.
 - **CI workflows (`.github/workflows/ci.yml`, `.github/workflows/release.yml`):**
   - `src/shaperules/_smt.py` is automatically covered by `src/shaperules` in `profile_reads` and `properties` `reads`. No new CI job or matrix entry is added.
   - The `wheel` job ("no NumPy installed") stays intact and still asserts `'numpy' not in sys.modules`; `uv pip install dist/*.whl` installs `z3-solver` automatically.
