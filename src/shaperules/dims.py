@@ -853,7 +853,12 @@ def unequal(a: DimLike, b: DimLike, facts: Facts | None = None) -> bool:
     if forms.provably_ne(a, b):
         return True
     if known is None:
-        return False
+        diff = _difference(a, b)
+        if not _needs_smt(diff, None, check_frobenius=True):
+            return False
+        from . import _smt
+
+        return _smt.prove_poly((), diff, "!=", 0) is True
     if known._fixed:
         sa, sb = known.simplify(a), known.simplify(b)
         if isinstance(sa, int):

@@ -57,7 +57,9 @@ class Refusal:
             `"join-mismatch"` and `"stack-mismatch"` it is the axis where
             the sizes disagree: counted from the end (-1 is the last) for
             the two that broadcast, an index into the shapes for the two
-            joins. For `"kth-out-of-bounds"` it is the axis as written, or
+            joins. It is None for those four where each axis fits on its own
+            and no sizes fit them all at once, as the message says. For
+            `"kth-out-of-bounds"` it is the axis as written, or
             None for `axis=None`. For `"index-mask-shape"` it is the axis
             the mask does not fit. For `"index-out-of-bounds"` it is the
             axis as the message counts it: from the front, or from the

@@ -367,6 +367,56 @@ def test_a_sum_of_squares_is_never_negative(size: str, never: bool) -> None:
     assert _smt._never_negative_quadratic(form) is never
 
 
+
+@pytest.mark.parametrize(("a", "b"), [("n*n", "2*n+1"), ("n*n", "n*m*n + 2*n + 1"), ("4*n*n", "2*m + 1"), ("n", "m")])
+def test_no_facts_are_the_empty_facts(a: str, b: str) -> None:
+    # Issue #280: `unequal` did not ask Z3 where `facts` was None.
+    for ask in (dims.equal, dims.unequal):
+        assert ask(a, b) == ask(a, b, Facts())
+    for bound in (dims.never_negative, dims.never_positive):
+        assert bound(dims.sub(a, b)) == bound(dims.sub(a, b), Facts())
+    calls = (
+        lambda **kw: sr.matmul(("a", a), (b, "b"), **kw),
+        lambda **kw: sr.concatenate([("a", a), ("a", b)], 0, **kw),
+        lambda **kw: sr.reshape((a, 3), (b, 3), **kw),
+    )
+    for call in calls:
+        assert type(call()) is type(call(facts=Facts()))
+
+
+def _refusal(answer: Any) -> Any:
+    assert isinstance(answer, Refused), answer
+    return answer.refusal
+
+
+def test_a_joint_refusal_blames_the_axes_that_conflict() -> None:
+    # Issue #280: the last axis in doubt was named, whether or not it took part.
+    f = Facts().at_least("m", 3)
+    assert _refusal(sr.broadcast(("n-1", "n-2"), ("2*n", "m"), ("n-2", 3), facts=f)).axis == -2
+    joined = _refusal(sr.concatenate([("a+b", "a-b", "k", 1), (10, 3, "m", 1)], axis=3))
+    assert (joined.axis, joined.sizes) == (None, ())
+    assert "axes 0 and 1" in joined.message
+    stacked = _refusal(sr.stack([("k", "a+b", "a-b"), ("m", 10, 3)]))
+    assert stacked.axis is None and "axes 1 and 2" in stacked.message
+    two = Facts().at_least("n", 2)
+    wide = _refusal(sr.broadcast(("n", "n", "k"), (2, 3, "m"), facts=two))
+    assert wide.axis is None and "axes -3 and -2" in wide.message
+    to = _refusal(sr.broadcast_to(("n", "n", "k"), (2, 3, "m"), facts=two))
+    assert to.axis is None and "axes -3 and -2" in to.message
+    batch = _refusal(sr.matmul(("n", "n", "k", 2, 4), (2, 3, "m", 4, 5), facts=two))
+    assert (batch.kind, batch.axis) == ("matmul-batch", None) and "axes -3 and -2" in batch.message
+    likely = sr.broadcast(("n", "n", "k"), (2, 3, "m"))
+    assert isinstance(likely, Unknown) and _refusal(likely.likely).axis is None
+
+
+def test_a_name_the_facts_fix_is_bound_where_its_axis_no_longer_holds_it() -> None:
+    # Issue #280: `n = 0` turns `n*m` into 0, which no longer mentions `m`.
+    f = Facts().equal("m", 2)
+    for patterns, shape in ((("n*m",), (0,)), (("n", "n*m"), (0, 0))):
+        assert sr.match_shapes({"x": patterns}, {"x": shape}, facts=f) == Known(Bindings({"n": 0, "m": 2}))
+    assert isinstance(sr.match_shapes({"x": ("n", "n*m")}, {"x": (0, 0)}), Unknown)
+
+
 _ATOMS = st.sampled_from(["a", "b", "c", "a*b", "a*a", "b*c", "a//2", "(a+1)//2", "(a*b+1)//3", "c//3*b"])
 _FORMULAS = st.lists(st.tuples(st.integers(-3, 4).filter(bool), _ATOMS), min_size=1, max_size=3)
 _SIZES = [dict(zip("abc", sizes, strict=True)) for sizes in itertools.product(range(7), repeat=3)]

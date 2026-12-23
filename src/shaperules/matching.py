@@ -302,7 +302,8 @@ def _smt_solve(
     for item in waiting:
         rest = forms.substitute(item.size, sizes)
         eqs.append((rest, item.actual))
-        for n in forms.names(rest):
+        # A name may leave the formula with the sizes in it, as `m` leaves `n*m` where `n` is 0, and the facts fix it.
+        for n in forms.names(item.size):
             if n not in sizes:
                 free_names.add(n)
                 by_name.setdefault(n, []).append(item.where)
