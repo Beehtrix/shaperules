@@ -1,8 +1,18 @@
 """Isolated Z3-backed SMT proof layer for integer size constraints.
 
-All `import z3` calls live here, loaded lazily on first use with a
-thread-local `z3.Context`. Every solver query sets an explicit `rlimit`
-and treats `z3.unknown` as inconclusive (`None` or `False` for proofs).
+All `import z3` calls live here, loaded lazily on first use. An answer
+depends only on the question:
+
+- Every query gets a `z3.Context` of its own. In a shared one, earlier
+  queries number the terms, and the numbers steer the search.
+- `Facts` reach Z3 sorted, since equal `Facts` can be stated in any order.
+- `z3.SimpleSolver` runs the SMT core alone. `z3.Solver` first tries
+  tactics with wall-clock timeouts, so its answers depend on the load.
+- The steps that decide real polynomial systems exactly (`nra`) are off:
+  `rlimit` does not count their work, and two variables can take minutes.
+
+Every solver sets an explicit `rlimit`, and `z3.unknown` is inconclusive
+(`None` or `False` for proofs).
 
 Every symbolic variable is a non-negative integer (`>= 0`). Every
 `Floor(inner, div)` atom translates to Z3 integer division `/`, which
@@ -14,11 +24,11 @@ never alias.
 from __future__ import annotations
 
 import itertools
-import threading
-from collections.abc import Iterable, Sequence
-from functools import lru_cache
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from fractions import Fraction
+from functools import lru_cache, wraps
 from math import gcd
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, ParamSpec, TypeVar
 
 from . import forms
 from .forms import Floor, PolyForm
@@ -28,29 +38,84 @@ if TYPE_CHECKING:
     from .dims import Dim
 
 DEFAULT_RLIMIT = 100_000
-"""Default Z3 resource limit per solver call."""
+"""Default Z3 resource limit of the first pass of a query."""
+
+_BASE: Mapping[str, bool] = {"smt.arith.nl.nra": False, "smt.arith.nl.nra_check_assignment": False}
+_PASSES: tuple[tuple[Mapping[str, bool], int], ...] = (
+    ({}, 1),
+    ({"smt.arith.nl.branching": False}, 3),
+    ({"smt.arith.nl.grobner": False}, 1),
+)
+"""What each pass changes and how many times `rlimit` it gets: the next one runs where the last says `unknown`."""
+
+_MAX_BITS = 2048
+"""The longest integer Z3 is given: it reads and prints decimal text, which Python limits (4300 digits)."""
+
+_MAX_OPEN_PINS = 3
+"""`_solve_unique_impl` stops looking for pinned names after this many it cannot decide."""
 
 _RANK = "rank>="
 _DIVIDES = "%"
-_LOCAL = threading.local()
 
 TriResult = Literal["sat", "unsat", "unknown"]
 Stated = tuple[tuple[str, str, "Dim"], ...]
 Equation = tuple["Dim | int", "Dim | int"]
 Constraint = tuple[str, "Dim | int", "Dim | int"]
 
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
+
+
+class _TooLong(Exception):
+    """An integer is too long for Z3, which leaves the question undecided."""
+
+
+def _or_undecided(answer: Any) -> Callable[[Callable[_P, _R]], Callable[_P, _R]]:
+    """Answer `answer` where an integer is too long for Z3."""
+
+    def wrap(query: Callable[_P, _R]) -> Callable[_P, _R]:
+        undecided: _R = answer
+
+        @wraps(query)
+        def asked(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+            try:
+                return query(*args, **kwargs)
+            except _TooLong:
+                return undecided
+
+        return asked
+
+    return wrap
+
 
 def _z3() -> tuple[Any, Any]:
-    """Return `(z3_module, thread_local_context)`, loading `z3` lazily."""
-    cached: tuple[Any, Any] | None = getattr(_LOCAL, "pair", None)
-    if cached is not None:
-        return cached
+    """Return `(z3_module, new_context)`, loading `z3` lazily."""
     import z3
 
-    ctx = z3.Context()
-    pair = (z3, ctx)
-    _LOCAL.pair = pair
-    return pair
+    return z3, z3.Context()
+
+
+@lru_cache(maxsize=1)
+def _known_params() -> frozenset[str]:
+    """The names of the SMT core's parameters in the installed Z3: older versions lack some."""
+    z3, ctx = _z3()
+    found = z3.SimpleSolver(ctx=ctx).param_descrs()
+    return frozenset(found.get_name(i).removeprefix("smt.") for i in range(found.size()))
+
+
+def _fact_key(fact: tuple[str, str, Dim]) -> tuple[object, ...]:
+    who, relation, bound = fact
+    if isinstance(bound, int):
+        return (who, relation, 0, bound)
+    if isinstance(bound, PolyForm):
+        return (who, relation, 1, forms._poly_key(bound))
+    return (who, relation, 2)
+
+
+@lru_cache(maxsize=2048)
+def _canonical(stated: Stated) -> Stated:
+    """The facts Z3 reads, each once and sorted: equal `Facts` ask the same question."""
+    return tuple(sorted({fact for fact in stated if fact[1] != _RANK}, key=_fact_key))
 
 
 def _is_any(value: object) -> bool:
@@ -61,13 +126,19 @@ def _is_any(value: object) -> bool:
 class _Env:
     """Maps named size variables and fresh `ANY` slots to Z3 integer expressions."""
 
-    __slots__ = ("z3", "ctx", "vars", "anys")
+    __slots__ = ("z3", "ctx", "vars", "anys", "dropped")
 
     def __init__(self, z3: Any, ctx: Any) -> None:
         self.z3 = z3
         self.ctx = ctx
         self.vars: dict[str, Any] = {}
         self.anys: list[Any] = []
+        self.dropped = False
+
+    def int(self, value: int) -> Any:
+        if value.bit_length() > _MAX_BITS:
+            raise _TooLong
+        return self.z3.IntVal(value, ctx=self.ctx)
 
     def var(self, name: str) -> Any:
         expr = self.vars.get(name)
@@ -88,10 +159,28 @@ class _Env:
         return out
 
 
-def _new_solver(z3: Any, ctx: Any, rlimit: int) -> Any:
-    solver = z3.Solver(ctx=ctx)
+def _new_solver(z3: Any, ctx: Any, rlimit: int, params: Mapping[str, bool] = _BASE) -> Any:
+    solver = z3.SimpleSolver(ctx=ctx)
     solver.set("rlimit", rlimit)
+    for name, value in params.items():
+        if name.removeprefix("smt.") in _known_params():
+            solver.set(name, value)
     return solver
+
+
+def _decide(env: _Env, asserted: Sequence[Any], rlimit: int) -> tuple[TriResult, Any]:
+    """Whether `asserted` has a solution, and a model where it has one, over the non-negative `env` variables."""
+    for changed, times in _PASSES:
+        solver = _new_solver(env.z3, env.ctx, rlimit * times, {**_BASE, **changed})
+        solver.add(env.nonneg())
+        solver.add(asserted)
+        verdict = _check(solver, env.z3)
+        if verdict == "unsat":
+            return "unsat", None
+        if verdict == "sat":
+            # A fact left out could still refuse the model.
+            return ("unknown", None) if env.dropped else ("sat", solver.model())
+    return "unknown", None
 
 
 def _and(z3: Any, ctx: Any, parts: Sequence[Any]) -> Any:
@@ -113,7 +202,7 @@ def _or(z3: Any, ctx: Any, parts: Sequence[Any]) -> Any:
 def to_z3(expr: Dim | int, env: _Env) -> Any:
     """Translate a `Dim` or `int` into a Z3 `ArithRef`."""
     if isinstance(expr, int):
-        return env.z3.IntVal(expr, ctx=env.ctx)
+        return env.int(expr)
     if _is_any(expr):
         return env.fresh_any()
     assert isinstance(expr, PolyForm)
@@ -122,11 +211,11 @@ def to_z3(expr: Dim | int, env: _Env) -> Any:
     summands: list[Any] = []
     for mono, coeff in expr.terms:
         if not mono:
-            summands.append(env.z3.IntVal(coeff, ctx=env.ctx))
+            summands.append(env.int(coeff))
             continue
         factors: list[Any] = []
         if coeff != 1:
-            factors.append(env.z3.IntVal(coeff, ctx=env.ctx))
+            factors.append(env.int(coeff))
         for atom in mono:
             if isinstance(atom, str):
                 factors.append(env.var(atom))
@@ -149,26 +238,34 @@ def to_z3(expr: Dim | int, env: _Env) -> Any:
 
 
 def stated_to_z3(stated: Stated, env: _Env) -> list[Any]:
-    """Translate `Facts._stated` entries into Z3 constraints, skipping `rank>=`."""
+    """Translate `Facts._stated` entries into Z3 constraints, skipping `rank>=`.
+
+    A fact with an integer too long for Z3 is left out: what the others prove still holds.
+    """
     out: list[Any] = []
-    for who, relation, bound in stated:
-        if relation == _RANK:
-            continue
-        var = env.var(who)
-        if relation == _DIVIDES:
-            assert isinstance(bound, int)
-            out.append(var % bound == 0)
-        elif relation == ">=":
-            out.append(var >= to_z3(bound, env))
-        elif relation == "!=":
-            out.append(var != to_z3(bound, env))
-        elif _is_any(bound):
-            continue
-        elif relation == "<=":
-            out.append(var <= to_z3(bound, env))
-        elif relation == "==":
-            out.append(var == to_z3(bound, env))
+    for fact in stated:
+        try:
+            out.extend(_fact_to_z3(fact, env))
+        except _TooLong:
+            env.dropped = True
     return out
+
+
+def _fact_to_z3(fact: tuple[str, str, Dim], env: _Env) -> list[Any]:
+    who, relation, bound = fact
+    if relation == _RANK or (_is_any(bound) and relation in ("<=", "==")):
+        return []
+    var = env.var(who)
+    value = to_z3(bound, env)
+    if relation == _DIVIDES:
+        return [var % value == 0]
+    if relation == ">=":
+        return [var >= value]
+    if relation == "!=":
+        return [var != value]
+    if relation == "<=":
+        return [var <= value]
+    return [var == value] if relation == "==" else []
 
 
 def condition_to_z3(cond: Condition, env: _Env) -> Any:
@@ -189,7 +286,8 @@ def condition_to_z3(cond: Condition, env: _Env) -> Any:
         size = to_z3(cond.size, env)  # type: ignore[attr-defined]
         divisor: int = cond.divisor  # type: ignore[attr-defined]
         negated: bool = cond.negated  # type: ignore[attr-defined]
-        return (size % divisor != 0) if negated else (size % divisor == 0)
+        rest = size % env.int(divisor)
+        return (rest != 0) if negated else (rest == 0)
     if cls == "AllOf":
         return _and(env.z3, env.ctx, [condition_to_z3(part, env) for part in cond.parts])  # type: ignore[attr-defined]
     if cls == "AnyOf":
@@ -236,7 +334,10 @@ def _check(solver: Any, z3: Any) -> TriResult:
 
 
 def _eval_int(model: Any, expr: Any) -> int:
-    return int(model.eval(expr, model_completion=True).as_long())
+    try:
+        return int(model.eval(expr, model_completion=True).as_long())
+    except ValueError:
+        raise _TooLong from None
 
 
 def _collect_names(value: Dim | int, out: set[str]) -> None:
@@ -246,63 +347,47 @@ def _collect_names(value: Dim | int, out: set[str]) -> None:
 
 @lru_cache(maxsize=2048)
 def _check_stated_sat_cached(stated: Stated, rlimit: int) -> bool | None:
-    z3, ctx = _z3()
-    env = _Env(z3, ctx)
-    solver = _new_solver(z3, ctx, rlimit)
-    constraints = stated_to_z3(stated, env)
-    solver.add(env.nonneg())
-    solver.add(constraints)
-    verdict = _check(solver, z3)
-    if verdict == "unknown":
-        return None
-    return verdict == "sat"
+    env = _Env(*_z3())
+    verdict, _ = _decide(env, stated_to_z3(stated, env), rlimit)
+    return None if verdict == "unknown" else verdict == "sat"
 
 
 def check_stated_sat(stated: Stated, *, rlimit: int = DEFAULT_RLIMIT) -> bool | None:
     """Return True if `stated` is satisfiable, False if unsatisfiable, None if unknown."""
-    return _check_stated_sat_cached(stated, rlimit)
+    return _check_stated_sat_cached(_canonical(stated), rlimit)
 
 
+@_or_undecided(("unknown", ()))
 def _solve_unique_impl(
     stated: Stated,
     equations: tuple[Equation, ...],
     names: tuple[str, ...],
     rlimit: int,
 ) -> tuple[TriResult, tuple[tuple[str, int], ...]]:
-    z3, ctx = _z3()
-    env = _Env(z3, ctx)
-    solver = _new_solver(z3, ctx, rlimit)
+    env = _Env(*_z3())
     for name in names:
         env.var(name)
     constraints = stated_to_z3(stated, env)
-    eq_constraints = [to_z3(lhs, env) == to_z3(rhs, env) for lhs, rhs in equations]
-    solver.add(env.nonneg())
-    solver.add(constraints)
-    solver.add(eq_constraints)
-    verdict = _check(solver, z3)
-    if verdict == "unknown" and constraints and equations:
+    asserted = constraints + [to_z3(lhs, env) == to_z3(rhs, env) for lhs, rhs in equations]
+    verdict, model = _decide(env, asserted, rlimit)
+    if verdict == "unknown" and stated and equations:
         if _solve_unique_cached(equations, (), (), rlimit)[0] == "unsat":
             return "unsat", ()
     if verdict != "sat":
         return verdict, ()
-    if not names:
-        return "sat", ()
-    m0 = solver.model()
-    vals0 = {name: _eval_int(m0, env.var(name)) for name in names}
+    first = {name: _eval_int(model, env.var(name)) for name in names}
     remaining = list(names)
     pinned: list[tuple[str, int]] = []
-    while remaining:
+    undecided = 0
+    while remaining and undecided < _MAX_OPEN_PINS:
         name = remaining.pop(0)
-        val0 = vals0[name]
-        solver.push()
-        solver.add(env.var(name) != val0)
-        alt = _check(solver, z3)
-        if alt == "unsat":
-            pinned.append((name, val0))
-        elif alt == "sat":
-            m1 = solver.model()
-            remaining = [other for other in remaining if _eval_int(m1, env.var(other)) == vals0[other]]
-        solver.pop()
+        other, model = _decide(env, [*asserted, env.var(name) != env.int(first[name])], rlimit)
+        if other == "unsat":
+            pinned.append((name, first[name]))
+        elif other == "sat":
+            remaining = [n for n in remaining if _eval_int(model, env.var(n)) == first[n]]
+        else:
+            undecided += 1
     return "sat", tuple(pinned)
 
 
@@ -318,41 +403,105 @@ def unique_from_stated(
 ) -> tuple[TriResult, dict[str, int]]:
     """Check satisfiability of `stated` and find candidate names pinned to one unique integer."""
     sorted_names = tuple(sorted(set(names)))
-    verdict, pairs = _unique_from_stated_cached(stated, sorted_names, rlimit)
+    verdict, pairs = _unique_from_stated_cached(_canonical(stated), sorted_names, rlimit)
     return verdict, dict(pairs)
 
 
+def _difference(left: Dim | int, right: Dim | int) -> PolyForm | None:
+    """`left - right`, None where a side is `ANY`."""
+    a = forms.const(left) if isinstance(left, int) else left
+    b = forms.const(right) if isinstance(right, int) else right
+    return forms.sub(a, b) if isinstance(a, PolyForm) and isinstance(b, PolyForm) else None
+
+
+def _never_negative_quadratic(form: PolyForm) -> bool:
+    """Whether a floor-free quadratic is a sum of squares, so never negative: `n*n + m*m - 2*n*m`.
+
+    Exact, by elimination in the symmetric matrix of the form: every pivot is
+    positive, or zero with a row of zeros.
+    """
+    if has_floor(form) or any(len(mono) > 2 for mono, _ in form.terms):
+        return False
+    index: dict[object, int] = {None: 0, **{name: i for i, name in enumerate(forms.names(form), 1)}}
+    if len(index) > 9:
+        return False
+    rows = [[Fraction(0)] * len(index) for _ in index]
+    for mono, coeff in form.terms:
+        i, j = (index[atom] for atom in (*mono, None, None)[:2])
+        rows[i][j] += Fraction(coeff, 2)
+        rows[j][i] += Fraction(coeff, 2)
+    # Names first, the constant last: a linear term alone then fails at its zero pivot.
+    while rows:
+        *rows, last = rows
+        pivot = last[-1]
+        if pivot < 0 or (pivot == 0 and any(last)):
+            return False
+        rows = [
+            [x - row[-1] * y / pivot if pivot else x for x, y in zip(row[:-1], last[:-1], strict=True)] for row in rows
+        ]
+    return True
+
+
+def _proved_by_squares(left: Dim | int, op: str, right: Dim | int) -> bool:
+    """Whether a sum of squares proves `left op right`: Z3 leaves many of these open."""
+    diff = _difference(left, right)
+    if diff is None or not is_nonlinear(diff):
+        return False
+    below = forms.neg(diff)
+    one = forms.const(1)
+    if op == ">=":
+        return _never_negative_quadratic(diff)
+    if op == "<=":
+        return _never_negative_quadratic(below)
+    return (op in (">", "!=") and _never_negative_quadratic(forms.sub(diff, one))) or (
+        op in ("<", "!=") and _never_negative_quadratic(forms.sub(below, one))
+    )
+
+
+def _unequal_by_factor(stated: Stated, left: Dim | int, right: Dim | int, rlimit: int) -> bool:
+    """Whether a stated `a != b` proves `left != right`: `n*n - m*m` is `(n - m)*(n + m)`, not 0 where `n != m`."""
+    diff = _difference(left, right)
+    if diff is None or not is_nonlinear(diff):
+        return False
+    for who, relation, bound in stated:
+        if relation == "!=":
+            apart = _difference(forms.atom(who), bound)
+            rest = forms.exact_div(diff, apart) if apart is not None else None
+            if rest is not None and _prove_poly_cached(stated, rest, "!=", 0, rlimit) is True:
+                return True
+    return False
+
+
 @lru_cache(maxsize=4096)
+@_or_undecided(None)
 def _prove_poly_cached(
     stated: Stated, expr: Dim | int, op: str, rhs: Dim | int, rlimit: int
 ) -> bool | None:
-    z3, ctx = _z3()
-    env = _Env(z3, ctx)
-    solver = _new_solver(z3, ctx, rlimit)
+    if _proved_by_squares(expr, op, rhs):
+        return True
+    env = _Env(*_z3())
     constraints = stated_to_z3(stated, env)
     left = to_z3(expr, env)
     right = to_z3(rhs, env)
-    solver.add(env.nonneg())
-    solver.add(constraints)
     if op == "==":
-        solver.add(left != right)
+        negated = left != right
     elif op == "!=":
-        solver.add(left == right)
+        negated = left == right
     elif op == ">=":
-        solver.add(left < right)
+        negated = left < right
     elif op == "<=":
-        solver.add(left > right)
+        negated = left > right
     elif op == ">":
-        solver.add(left <= right)
+        negated = left <= right
     elif op == "<":
-        solver.add(left >= right)
+        negated = left >= right
     else:
         raise ValueError(f"unsupported operator: {op!r}")
-    verdict = _check(solver, z3)
+    verdict, _ = _decide(env, [*constraints, negated], rlimit)
     if verdict == "unknown":
-        if constraints and _prove_poly_cached((), expr, op, rhs, rlimit) is True:
+        if stated and _prove_poly_cached((), expr, op, rhs, rlimit) is True:
             return True
-        return None
+        return True if op == "!=" and _unequal_by_factor(stated, expr, rhs, rlimit) else None
     return verdict == "unsat"
 
 
@@ -364,7 +513,7 @@ def prove_poly(
     Returns True when it holds for all assignments, False when a
     counterexample exists, and None when Z3 returns `unknown`.
     """
-    return _prove_poly_cached(stated, expr, op, rhs, rlimit)
+    return _prove_poly_cached(_canonical(stated), expr, op, rhs, rlimit)
 
 
 def _poly_divides_residues(form: PolyForm, divisor: int) -> bool | None:
@@ -388,6 +537,7 @@ def _poly_divides_residues(form: PolyForm, divisor: int) -> bool | None:
 
 
 @lru_cache(maxsize=2048)
+@_or_undecided(None)
 def _prove_divides_cached(
     stated: Stated, expr: Dim | int, divisor: int, rlimit: int
 ) -> bool | None:
@@ -409,26 +559,16 @@ def _prove_divides_cached(
     unconditional = _poly_divides_residues(expr, divisor)
     if unconditional is not None:
         return unconditional
-    z3, ctx = _z3()
-    env = _Env(z3, ctx)
-    solver = _new_solver(z3, ctx, rlimit)
+    env = _Env(*_z3())
     constraints = stated_to_z3(stated, env)
-    value = to_z3(expr, env)
-    solver.add(env.nonneg())
-    solver.add(constraints)
-    solver.push()
-    solver.add(value % divisor != 0)
-    never_fails = _check(solver, z3)
-    solver.pop()
+    rest = to_z3(expr, env) % env.int(divisor)
+    never_fails, _ = _decide(env, [*constraints, rest != 0], rlimit)
     if never_fails == "unsat":
         return True
-    solver.push()
-    solver.add(value % divisor == 0)
-    never_holds = _check(solver, z3)
-    solver.pop()
+    never_holds, _ = _decide(env, [*constraints, rest == 0], rlimit)
     if never_holds == "unsat":
         return False
-    if constraints and (never_fails == "unknown" or never_holds == "unknown"):
+    if stated and "unknown" in (never_fails, never_holds):
         return _prove_divides_cached((), expr, divisor, rlimit)
     return None
 
@@ -437,38 +577,29 @@ def prove_divides(
     stated: Stated, expr: Dim | int, divisor: int, *, rlimit: int = DEFAULT_RLIMIT
 ) -> bool | None:
     """Return True if `divisor` always divides `expr`, False if never, None otherwise."""
-    return _prove_divides_cached(stated, expr, divisor, rlimit)
+    return _prove_divides_cached(_canonical(stated), expr, divisor, rlimit)
 
 
 @lru_cache(maxsize=2048)
+@_or_undecided(None)
 def _prove_condition_cached(stated: Stated, cond: Condition, rlimit: int) -> bool | None:
-    z3, ctx = _z3()
-    env = _Env(z3, ctx)
-    solver = _new_solver(z3, ctx, rlimit)
+    env = _Env(*_z3())
     constraints = stated_to_z3(stated, env)
-    expr = condition_to_z3(cond, env)
-    solver.add(env.nonneg())
-    solver.add(constraints)
-    solver.push()
-    solver.add(z3.Not(expr))
-    always = _check(solver, z3)
-    solver.pop()
+    holds = condition_to_z3(cond, env)
+    always, _ = _decide(env, [*constraints, env.z3.Not(holds)], rlimit)
     if always == "unsat":
         return True
-    solver.push()
-    solver.add(expr)
-    never = _check(solver, z3)
-    solver.pop()
+    never, _ = _decide(env, [*constraints, holds], rlimit)
     if never == "unsat":
         return False
-    if constraints and (always == "unknown" or never == "unknown"):
+    if stated and "unknown" in (always, never):
         return _prove_condition_cached((), cond, rlimit)
     return None
 
 
 def prove_condition(stated: Stated, cond: Condition, *, rlimit: int = DEFAULT_RLIMIT) -> bool | None:
     """Return True if `cond` always holds under `stated`, False if never, None otherwise."""
-    return _prove_condition_cached(stated, cond, rlimit)
+    return _prove_condition_cached(_canonical(stated), cond, rlimit)
 
 
 @lru_cache(maxsize=2048)
@@ -490,11 +621,12 @@ def solve_unique(
 ) -> tuple[TriResult, dict[str, int]]:
     """Solve `equations` under `stated` and return names pinned to one unique integer."""
     sorted_names = tuple(sorted(set(names)))
-    verdict, pairs = _solve_unique_cached(tuple(equations), sorted_names, stated, rlimit)
+    verdict, pairs = _solve_unique_cached(tuple(equations), sorted_names, _canonical(stated), rlimit)
     return verdict, dict(pairs)
 
 
 @lru_cache(maxsize=4096)
+@_or_undecided(False)
 def _joint_unsat_cached(
     constraints: tuple[Constraint, ...],
     sizes: tuple[Dim | int, ...],
@@ -505,9 +637,8 @@ def _joint_unsat_cached(
 ) -> bool:
     if not constraints:
         return False
-    z3, ctx = _z3()
-    env = _Env(z3, ctx)
-    solver = _new_solver(z3, ctx, rlimit)
+    env = _Env(*_z3())
+    z3 = env.z3
     stated_exprs = stated_to_z3(stated, env)
     size_exprs = [to_z3(size, env) >= 0 for size in sizes if not _is_any(size)]
     free_names: set[str] = set()
@@ -551,21 +682,18 @@ def _joint_unsat_cached(
             raise ValueError(f"unsupported constraint kind: {kind!r}")
     if assume_large and not constraint_exprs:
         return False
-    solver.add(env.nonneg())
-    solver.add(stated_exprs)
-    solver.add(size_exprs)
+    asserted = [*stated_exprs, *size_exprs]
     if assume_large:
         large_exprs = [env.var(name) >= 2 for name in sorted(free_names) if name not in fixed_low_names]
         if large_exprs:
-            solver.add(large_exprs)
+            asserted += large_exprs
             # Ensure the `>= 2` heuristic itself agrees with `stated` and `sizes` before rejecting `likely`.
-            if _check(solver, z3) != "sat":
+            if _decide(env, asserted, rlimit)[0] != "sat":
                 return False
-    solver.add(constraint_exprs)
-    verdict = _check(solver, z3)
+    verdict, _ = _decide(env, [*asserted, *constraint_exprs], rlimit)
     if verdict == "unsat":
         return True
-    if verdict == "unknown" and stated_exprs:
+    if verdict == "unknown" and stated:
         return _joint_unsat_cached(constraints, sizes, (), assume_large, fixed_low_names, rlimit)
     return False
 
@@ -587,9 +715,11 @@ def joint_unsat(
     `fixed_low_names` are assumed `>= 2` and non-literal-1 broadcast
     disjunctions collapse to equality (for sharpening `Unknown.likely`).
     """
-    return _joint_unsat_cached(constraints, sizes, stated, assume_large, fixed_low_names, rlimit)
+    sizes = tuple(dict.fromkeys(sizes))
+    return _joint_unsat_cached(constraints, sizes, _canonical(stated), assume_large, fixed_low_names, rlimit)
 
 
+@_or_undecided(None)
 def find_model(
     stated: Stated,
     extra_eq: Sequence[Equation] = (),
@@ -597,15 +727,10 @@ def find_model(
     rlimit: int = DEFAULT_RLIMIT,
 ) -> dict[str, int] | None:
     """Return one satisfying assignment for `stated` and `extra_eq`, or None."""
-    z3, ctx = _z3()
-    env = _Env(z3, ctx)
-    solver = _new_solver(z3, ctx, rlimit)
-    constraints = stated_to_z3(stated, env)
-    eq_constraints = [to_z3(lhs, env) == to_z3(rhs, env) for lhs, rhs in extra_eq]
-    solver.add(env.nonneg())
-    solver.add(constraints)
-    solver.add(eq_constraints)
-    if _check(solver, z3) != "sat":
+    env = _Env(*_z3())
+    asserted = stated_to_z3(_canonical(stated), env)
+    asserted += [to_z3(lhs, env) == to_z3(rhs, env) for lhs, rhs in extra_eq]
+    verdict, model = _decide(env, asserted, rlimit)
+    if verdict != "sat":
         return None
-    model = solver.model()
     return {name: _eval_int(model, var) for name, var in sorted(env.vars.items())}

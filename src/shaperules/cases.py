@@ -472,19 +472,7 @@ class AllOf(Condition):
         return all(part._holds(sizes) for part in self.parts)
 
     def under(self, facts: Facts | None = None) -> bool | None:
-        known = _given(facts)
-        verdicts = [part.under(facts) for part in self.parts]
-        if False in verdicts:
-            return False
-        if all(verdicts):
-            return True
-        if known._high and len(self.parts) > 1 and _range_empty(self.parts, known):
-            return False
-        if len(self.parts) > 1 and _cond_needs_smt(self, known):
-            from . import _smt
-
-            return _smt.prove_condition(known._stated, self)
-        return None
+        return _settled(self, _given(facts))
 
     def as_facts(self, facts: Facts | None = None) -> Facts | None:
         out: Facts | None = _given(facts)
@@ -550,19 +538,7 @@ class AnyOf(Condition):
         return any(part._holds(sizes) for part in self.parts)
 
     def under(self, facts: Facts | None = None) -> bool | None:
-        known = _given(facts)
-        verdicts = [part.under(facts) for part in self.parts]
-        if True in verdicts:
-            return True
-        if all(verdict is False for verdict in verdicts):
-            return False
-        if known._high and len(self.parts) > 1 and _range_empty(tuple(negate(p) for p in self.parts), known):
-            return True
-        if len(self.parts) > 1 and _cond_needs_smt(self, known):
-            from . import _smt
-
-            return _smt.prove_condition(known._stated, self)
-        return None
+        return _settled(self, _given(facts))
 
     def as_facts(self, facts: Facts | None = None) -> Facts | None:
         _given(facts)
@@ -950,6 +926,49 @@ def _needs_smt(expr: Dim | int, facts: Facts) -> bool:
     return bool(facts._complex_names) and any(n in facts._complex_names for n in forms.names(expr))
 
 
+_SMALL = 32
+"""A part of a condition is put to Z3 by itself up to this many comparisons; the whole condition always is."""
+
+
+def _is_small(condition: Condition) -> bool:
+    """Whether `condition` joins at most `_SMALL` comparisons, counted no further than that."""
+    stack, found = [condition], 0
+    while stack:
+        item = stack.pop()
+        if isinstance(item, (AllOf, AnyOf)):
+            stack.extend(item.parts)
+        else:
+            found += 1
+        if found + len(stack) > _SMALL:
+            return False
+    return True
+
+
+def _settled(condition: Condition, facts: Facts, inner: bool = False) -> bool | None:
+    """`Condition.under`, for one joined by "and" or "or": from its parts, then for the whole of it."""
+    if not isinstance(condition, (AllOf, AnyOf)):
+        return condition.under(facts)
+    # One verdict of a part settles the whole: False for "and", True for "or".
+    settles = isinstance(condition, AnyOf)
+    verdicts = [_settled(part, facts, True) for part in condition.parts]
+    if settles in verdicts:
+        return settles
+    if None not in verdicts:
+        return not settles
+    if len(condition.parts) < 2:
+        return None
+    if facts._high:
+        parts = tuple(negate(part) for part in condition.parts) if settles else condition.parts
+        if _range_empty(parts, facts):
+            return settles
+    # Asked at every level of a deep condition, the whole subtree each time, the work would be quadratic.
+    if (not inner or _is_small(condition)) and _cond_needs_smt(condition, facts):
+        from . import _smt
+
+        return _smt.prove_condition(facts._stated, condition)
+    return None
+
+
 def _cond_needs_smt(condition: Condition, facts: Facts) -> bool:
     stack: list[Condition] = [condition]
     seen_vars: set[str] = set()
@@ -1296,13 +1315,13 @@ def _common(cases: Sequence[Case[Sizes]], facts: Facts) -> Known[Sizes] | None:
     return None
 
 
-def _reduce(condition: Condition, facts: Facts) -> Condition:
+def _reduce(condition: Condition, facts: Facts, inner: bool = False) -> Condition:
     """The condition with what the facts settle taken out."""
     # From the parts up, so that each comparison is asked once: "and" is
     # decided where its parts are, as `AllOf.under` decides it, and "or" too.
     # A condition the facts leave as it was is kept, not built again.
     if isinstance(condition, (AllOf, AnyOf)):
-        parts = [_reduce(part, facts) for part in condition.parts]
+        parts = [_reduce(part, facts, True) for part in condition.parts]
         same = all(new is old for new, old in zip(parts, condition.parts, strict=True))
         reduced = condition if same else (all_of(*parts) if isinstance(condition, AllOf) else any_of(*parts))
         if facts._high:
@@ -1314,7 +1333,12 @@ def _reduce(condition: Condition, facts: Facts) -> Condition:
                 and _range_empty(tuple(negate(p) for p in reduced.parts), facts)
             ):
                 return TRUE
-        if isinstance(reduced, (AllOf, AnyOf)) and len(reduced.parts) > 1 and _cond_needs_smt(reduced, facts):
+        if (
+            isinstance(reduced, (AllOf, AnyOf))
+            and len(reduced.parts) > 1
+            and (not inner or _is_small(reduced))
+            and _cond_needs_smt(reduced, facts)
+        ):
             from . import _smt
 
             verdict = _smt.prove_condition(facts._stated, reduced)

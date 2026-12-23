@@ -50,8 +50,21 @@ Soundness invariant: if Z3 returns `z3.unknown` (for example on a hard nonlinear
 Performance rules:
 
 - **Lazy import:** `_smt.py` imports `z3` inside a cached loader on the first Tier 2 query, so `import shaperules` stays fast (< 20 ms) when only concrete or simple symbolic calls run.
-- **Deterministic resource limit (`rlimit`):** Every Z3 solver sets `s.set("rlimit", RLIMIT)` (default `RLIMIT = 100_000`, about 1–5 ms) instead of a wall-clock timeout. Because `rlimit` counts internal solver steps, property tests stay deterministic across fast local CPUs and busy CI runners.
+- **Resource limit (`rlimit`), never a clock:** Every solver sets `rlimit` (`DEFAULT_RLIMIT = 100_000`). It counts solver steps, so the answer does not depend on the machine's load. It is no bound on time by itself: most queries take 1 to 5 ms, a hard one about 0.1 s, and one with 18-digit coefficients about 1 s a pass. Section 2.1 gives what keeps those numbers true.
 - **Memoization:** `Facts` and `PolyForm` are immutable and hashable, so `_smt.py` caches small proof queries with `functools.lru_cache` to avoid repeating identical solver calls inside loops and `Cases` expansion.
+
+### 2.1 The same question gets the same answer, in bounded time
+
+The answer to a query depends on the question alone. It does not depend on earlier calls, on the order the facts were stated in, or on the machine's load ([#279](https://github.com/sofeikov/shaperules/issues/279)). Four rules give that:
+
+- **A context for each query.** In a shared `z3.Context`, earlier queries number the terms, and the numbers steer the search. A hard query then ends within `rlimit` after three unrelated calls and not after five. A new context costs under 1 ms.
+- **Sorted facts.** Equal `Facts` can be stated in any order, so `_canonical` sorts them and drops repeats before Z3 or the cache sees them.
+- **The SMT core alone (`z3.SimpleSolver`).** `z3.Solver` first runs a chain of tactics, and some of them stop on a wall-clock timeout. On a busy machine the same query can then answer `unknown`.
+- **No exact real algebra (`smt.arith.nl.nra` and `smt.arith.nl.nra_check_assignment` are off).** That step computes resultants of polynomials, and `rlimit` does not count the work. Some systems of two quadratic equations in two names did not finish in 8 seconds, so no limit on the size of a system makes it safe.
+
+Three passes make up for the last rule. The first runs as described. Where it answers `unknown`, a second runs without branching and with three times the limit, and a third without Gröbner bases. Two exact checks in Python settle common cases that the passes leave open: a sum of squares is never negative (`n*n + m*m - 2*n*m >= 0`), and a stated `n != m` proves `n*n != m*m`, since `n*n - m*m == (n - m)*(n + m)`.
+
+Some questions stay undecided. For example, `n*n == m*m` with `n != m` has no solution, and `Facts` does not raise `Contradiction` for it. An integer longer than 2048 bits never reaches Z3: a fact that holds one is left out, and a question that holds one is undecided.
 
 ## 3. Core module: `src/shaperules/_smt.py`
 
@@ -232,7 +245,7 @@ Making `z3-solver` a required dependency touches these project files:
 
 Four decisions are open for review before implementation starts in this pull request:
 
-1. **Deterministic resource limit (`rlimit`):** Use `rlimit = 100_000` (deterministic step budget, ~1–5 ms) instead of wall-clock `timeout` so CI and Hypothesis runs never flake on loaded runners. Confirm this approach.
+1. **Deterministic resource limit (`rlimit`):** Use `rlimit = 100_000` instead of wall-clock `timeout` so CI and Hypothesis runs never flake on loaded runners. `rlimit` alone is not enough for that: see section 2.1.
 2. **Pyodide playground removal timing:** Remove `docs/playground.md` and `docs/javascripts/shaperules-live.js` in this pull request alongside adding `z3-solver`, or keep the docs/playground cleanup in a dedicated commit at the end of this PR?
 3. **Scope boundary for this pull request:** Land `_smt.py`, `pyproject.toml` (`z3-solver`), `Facts`/`dims`/`cases` Z3 fallback, `match_shapes`, and cross-axis `joint_unsat` (covering `#263` plus the `#264` polynomial/quadratic wins that come free from Z3) in this PR. Leave `layout.overlap`/`in_place` (`#266`), `_slices.py` (`#265`), `Facts.not_equal(a, b)` (`#267`), and new public APIs (`witness()`, `Condition.implies()`) for follow-up PRs built on `_smt.py`. Confirm this scope.
 4. **Sharpening `Unknown.likely` on broadcast rules:** Confirm setting `Unknown.likely = Refused(...)` when `joint_unsat(..., assume_large=True)` is `True` on `broadcast`, `broadcast_to`, `matmul`, and `vecdot`.
