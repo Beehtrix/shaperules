@@ -578,6 +578,50 @@ def test_torch_squeeze_retained_axis_allows_same_rank_preimage() -> None:
     assert any(isinstance(r.edits[0], StepEdit) and r.edits[0].step == 0 for r in found)
 
 
+def test_diff_zero_expect_relaxes_data_demand() -> None:
+    chain = Chain(
+        {"x": (1, 3)},
+        [Step("reduce", Ref("x"), axis=0), Step("diff", Ref(0), axis=0)],
+    )
+    found = sr.repair_graph(chain, expect=(0,), allow_insert=False)
+    assert found
+    assert any(
+        isinstance(r.edits[0], StepEdit)
+        and r.edits[0].after.kwargs.get("axis") == 1
+        and r.result == (0,)
+        for r in found
+    )
+
+
+def test_torch_named_reduction_empty_axis_tuple_is_all_axes() -> None:
+    chain = Chain(
+        {"x": (2, 3)},
+        [
+            Step("swapaxes", Ref("x"), 9, 0),
+            Step("reduce_shape", "sum", Ref(0), axis=()),
+        ],
+    )
+    found = sr.library("torch").repair_graph(chain, expect=(), allow_insert=False)
+    assert found
+    assert found[0].result == ()
+
+
+def test_jax_keepdims_scalar_reduction_keeps_scalar_preimage() -> None:
+    chain = Chain(
+        {"x": ()},
+        [
+            Step("reduce", Ref("x"), axis=9),
+            Step("reduce_shape", "median", Ref(0), keepdims=True),
+        ],
+    )
+    found = sr.library("jax").repair_graph(chain, expect=(1,), allow_insert=False)
+    assert found
+    assert any(
+        isinstance(r.edits[0], StepEdit) and r.edits[0].after == Step("reduce", Ref("x"), axis=None)
+        for r in found
+    )
+
+
 def test_validation_errors() -> None:
     chain = Chain({"x": (2, 3)}, [Step("transpose", Ref("x"))])
     with pytest.raises(ValueError):

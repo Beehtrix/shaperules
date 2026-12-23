@@ -20,7 +20,7 @@ from enum import StrEnum
 from typing import Any, TypeAlias, cast
 
 from ._context import LIBRARY
-from ._libraries.records import SqueezeOther
+from ._libraries.records import EmptyTuple, SqueezeOther
 from .axes import _normalize_axis, normalize_axes
 from .chains import Ref, Step, _resolve
 from .dims import (
@@ -1057,9 +1057,32 @@ def _reduce_backward(
     needs_el = _reduction_needs_elements(step)
     drop_slot = at_least_slot(1) if needs_el else TOP_SLOT
     out_slots = out_demand.slots
+    rule = None
+    if step.rule == "reduce_shape":
+        rule_name = _argument(step, "name")
+        if isinstance(rule_name, str):
+            rule = LIBRARY.get().reductions.get(rule_name)
+    if (
+        rule is not None
+        and rule.empty_tuple is EmptyTuple.ALL
+        and isinstance(axis, Sequence)
+        and not isinstance(axis, (str, bytes))
+        and len(axis) == 0
+    ):
+        # Named torch reductions read an empty axis tuple as every axis.
+        axis = None
 
     if keepdims:
         rank = len(out_slots)
+        if (
+            rule is not None
+            and rule.keepdims_scalar_one
+            and rank == 1
+            and slot_accepts(out_slots[0], 1, facts)
+        ):
+            # JAX reductions return (1,) for a scalar input with keepdims, so
+            # keep both the scalar and the rank-one preimage open.
+            return [(loc, ref, TOP_DEMAND)]
         if axis is None:
             if any(not slot_accepts(s, 1, facts) for s in out_slots):
                 return [(loc, ref, BOT_DEMAND)]
@@ -1331,6 +1354,7 @@ def _diff_backward(
         if slot.kind is SlotKind.EXACT and slot.dim is not None:
             if equal(slot.dim, 0, facts) or pre is None or app is None:
                 slots[norm] = TOP_SLOT
+                data_demand = fixed_demand(slots, facts=facts)
             else:
                 wanted = sub(add(slot.dim, n), add(pre, app))
                 if isinstance(wanted, int) and wanted < 0:
